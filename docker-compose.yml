@@ -1,0 +1,45 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DOC_INTEL_DATA_DIR: /app/data
+      DOC_INTEL_EMBEDDED_WORKER: "false"
+      DOC_INTEL_COOKIE_SECURE: "true"
+      DOC_INTEL_EXTRACTION_PROVIDER: ${DOC_INTEL_EXTRACTION_PROVIDER:-opencode-go}
+      OPENCODE_GO_BASE_URL: ${OPENCODE_GO_BASE_URL:-https://opencode.ai/inference/go/v1}
+      OPENCODE_GO_API_KEY: ${OPENCODE_GO_API_KEY:?OPENCODE_GO_API_KEY is required}
+      OPENCODE_GO_MODEL: ${OPENCODE_GO_MODEL:-deepseek-v4.1-flash}
+      OPENCODE_GO_TIMEOUT_MS: ${OPENCODE_GO_TIMEOUT_MS:-180000}
+      OPENCODE_GO_SESSION_HEADER: x-opencode-session
+      OPENCODE_GO_USER_AGENT: document-intelligence-system/1.0
+      DOC_INTEL_SESSION_TTL_HOURS: ${DOC_INTEL_SESSION_TTL_HOURS:-12}
+      DOC_INTEL_SESSION_IDLE_MINUTES: ${DOC_INTEL_SESSION_IDLE_MINUTES:-30}
+    volumes:
+      - docintel-data:/app/data
+    ports:
+      - "${PORT:-3000}:3000"
+
+  worker:
+    build: .
+    restart: unless-stopped
+    command: ["npm", "run", "worker"]
+    environment:
+      NODE_ENV: production
+      DOC_INTEL_DATA_DIR: /app/data
+      DOC_INTEL_EMBEDDED_WORKER: "false"
+      DOC_INTEL_EXTRACTION_PROVIDER: ${DOC_INTEL_EXTRACTION_PROVIDER:-opencode-go}
+      OPENCODE_GO_BASE_URL: ${OPENCODE_GO_BASE_URL:-https://opencode.ai/inference/go/v1}
+      OPENCODE_GO_API_KEY: ${OPENCODE_GO_API_KEY:?OPENCODE_GO_API_KEY is required}
+      OPENCODE_GO_MODEL: ${OPENCODE_GO_MODEL:-deepseek-v4.1-flash}
+      OPENCODE_GO_TIMEOUT_MS: ${OPENCODE_GO_TIMEOUT_MS:-180000}
+      OPENCODE_GO_SESSION_HEADER: x-opencode-session
+      OPENCODE_GO_USER_AGENT: document-intelligence-system/1.0
+    volumes:
+      - docintel-data:/app/data
+    depends_on:
+      - app
+
+volumes:
+  docintel-data:

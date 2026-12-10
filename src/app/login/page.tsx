@@ -1,0 +1,42 @@
+import { redirect } from "next/navigation";
+import { getSessionUser } from "@/lib/auth/session";
+import { LoginForm } from "@/components/login-form";
+
+export default async function LoginPage() {
+  const user = await getSessionUser();
+  if (user) redirect(user.mustChangePassword ? "/change-password" : "/");
+
+  return (
+    <div className="flex min-h-dvh items-center justify-center px-4 py-10">
+      <div className="w-full max-w-[420px]">
+        <div className="mb-6 flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-ink-900 text-[0.78rem] font-bold text-white">DI</div>
+          <div>
+            <h1 className="text-[1.05rem] font-semibold leading-tight">Document Intelligence</h1>
+            <p className="text-[0.75rem] text-ink-500">Processing, extraction and verification platform</p>
+          </div>
+        </div>
+
+        <div className="card p-6">
+          <h2 className="section-title mb-1">Sign in</h2>
+          <p className="mb-5 text-[0.8rem] text-ink-500">Use your organisation account to review documents.</p>
+          <LoginForm />
+        </div>
+
+        {process.env.NODE_ENV !== "production" ? (
+          <div className="mt-4 rounded-lg border border-ink-200 bg-white/60 p-4">
+            <p className="text-[0.72rem] font-semibold uppercase tracking-wider text-ink-500">Development accounts</p>
+            <dl className="mt-2 space-y-1 text-[0.75rem] text-ink-600">
+              <div className="flex justify-between gap-3"><dt>admin@northwind.test</dt><dd className="mono">owner</dd></div>
+              <div className="flex justify-between gap-3"><dt>reviewer@northwind.test</dt><dd className="mono">reviewer</dd></div>
+              <div className="flex justify-between gap-3"><dt>viewer@northwind.test</dt><dd className="mono">viewer</dd></div>
+              <div className="flex justify-between gap-3"><dt>admin@contoso.test</dt><dd className="mono">other org</dd></div>
+            </dl>
+            <p className="mt-2 text-[0.7rem] text-ink-500">Password for all seeded accounts: <span className="mono">Demo-Passw0rd!2026</span></p>
+            <p className="mt-1 text-[0.7rem] text-ink-400">Development credentials only. Seeded documents are synthetic. These hints are hidden in a production build.</p>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

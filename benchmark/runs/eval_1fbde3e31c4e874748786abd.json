@@ -1,0 +1,1348 @@
+{
+  "evalRunId": "eval_1fbde3e31c4e874748786abd",
+  "datasetKey": "synthetic-business-docs-v1",
+  "datasetHash": "44eda313c20897fa0e907a891b6984761ba25cac7371b2d0533088aa1e5d5681",
+  "datasetDescription": {
+    "cases": 17,
+    "documentTypes": {
+      "invoice": 12,
+      "receipt": 1,
+      "purchase_order": 1,
+      "contract": 1,
+      "registration_form": 1,
+      "unknown": 1
+    },
+    "tags": {
+      "digital": 15,
+      "baseline": 2,
+      "unusual_layout": 1,
+      "scanned": 2,
+      "ocr": 2,
+      "low_quality": 1,
+      "missing_fields": 1,
+      "inconsistent": 1,
+      "ambiguous": 1,
+      "duplicate": 2,
+      "multilingual": 1,
+      "multi_page": 2,
+      "table": 2,
+      "adversarial": 1,
+      "security": 1,
+      "form": 1,
+      "unknown": 1,
+      "abstention": 1
+    },
+    "notice": "Synthetic documents generated locally. Ground truth is authored with each case, not derived from model output."
+  },
+  "provider": "heuristic",
+  "model": "heuristic-rules-v1",
+  "metrics": {
+    "cases": 17,
+    "casesPassed": 16,
+    "casesFailed": 1,
+    "casesErrored": 0,
+    "classificationAccuracy": 1,
+    "classificationCases": 16,
+    "abstentionCorrect": true,
+    "fieldExactAccuracy": 0.9705882352941176,
+    "fieldNormalizedAccuracy": 0.9705882352941176,
+    "precision": 0.9789915966386554,
+    "recall": 0.9705882352941176,
+    "evidenceSupportRate": 0.9957983193277312,
+    "unsupportedExtractionRate": 0,
+    "schemaValidationFailureRate": 0.058823529411764705,
+    "expectedRuleDetectionRate": 1,
+    "processingFailureRate": 0,
+    "medianLatencyMs": 419,
+    "p95LatencyMs": 3572,
+    "totalCostUsd": 0,
+    "byDocType": {
+      "invoice": {
+        "cases": 12,
+        "fieldNormalizedAccuracy": 0.9583333333333334,
+        "evidenceSupportRate": 0.9940476190476191,
+        "classificationAccuracy": 1
+      },
+      "receipt": {
+        "cases": 1,
+        "fieldNormalizedAccuracy": 1,
+        "evidenceSupportRate": 1,
+        "classificationAccuracy": 1
+      },
+      "purchase_order": {
+        "cases": 1,
+        "fieldNormalizedAccuracy": 1,
+        "evidenceSupportRate": 1,
+        "classificationAccuracy": 1
+      },
+      "contract": {
+        "cases": 1,
+        "fieldNormalizedAccuracy": 1,
+        "evidenceSupportRate": 1,
+        "classificationAccuracy": 1
+      },
+      "registration_form": {
+        "cases": 1,
+        "fieldNormalizedAccuracy": 1,
+        "evidenceSupportRate": 1,
+        "classificationAccuracy": 1
+      },
+      "unknown": {
+        "cases": 1,
+        "fieldNormalizedAccuracy": 1,
+        "evidenceSupportRate": 1,
+        "classificationAccuracy": null
+      }
+    },
+    "byDataType": {
+      "string": {
+        "fields": 103,
+        "correct": 100,
+        "accuracy": 0.970873786407767
+      },
+      "date": {
+        "fields": 26,
+        "correct": 26,
+        "accuracy": 1
+      },
+      "number": {
+        "fields": 121,
+        "correct": 115,
+        "accuracy": 0.9504132231404959
+      }
+    }
+  },
+  "cases": [
+    {
+      "caseKey": "inv_clean_basic",
+      "docType": "invoice",
+      "expectedCategory": "invoice",
+      "actualCategory": "invoice",
+      "classificationCorrect": true,
+      "abstainedCorrectly": null,
+      "metrics": {
+        "fieldCount": 22,
+        "expectedCount": 22,
+        "correctExact": 22,
+        "correctNormalized": 22,
+        "truePositives": 22,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "fieldExactAccuracy": 1,
+        "fieldNormalizedAccuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "evidenceSupported": 22,
+        "evidenceSupportRate": 1,
+        "unsupportedExtractions": 0,
+        "unsupportedExtractionRate": 0,
+        "schemaInvalidFields": 0
+      },
+      "rules": {
+        "expectedRule": null,
+        "expectedRuleCaught": true,
+        "injectionFlagged": false,
+        "structuralInvalid": false
+      },
+      "evidenceSupportRate": 1,
+      "latencyMs": 1646,
+      "costUsd": 0,
+      "error": null
+    },
+    {
+      "caseKey": "inv_column_layout",
+      "docType": "invoice",
+      "expectedCategory": "invoice",
+      "actualCategory": "invoice",
+      "classificationCorrect": true,
+      "abstainedCorrectly": null,
+      "metrics": {
+        "fieldCount": 18,
+        "expectedCount": 18,
+        "correctExact": 18,
+        "correctNormalized": 18,
+        "truePositives": 18,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "fieldExactAccuracy": 1,
+        "fieldNormalizedAccuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "evidenceSupported": 18,
+        "evidenceSupportRate": 1,
+        "unsupportedExtractions": 0,
+        "unsupportedExtractionRate": 0,
+        "schemaInvalidFields": 0
+      },
+      "rules": {
+        "expectedRule": null,
+        "expectedRuleCaught": true,
+        "injectionFlagged": false,
+        "structuralInvalid": false
+      },
+      "evidenceSupportRate": 1,
+      "latencyMs": 370,
+      "costUsd": 0,
+      "error": null
+    },
+    {
+      "caseKey": "inv_scanned_clean",
+      "docType": "invoice",
+      "expectedCategory": "invoice",
+      "actualCategory": "invoice",
+      "classificationCorrect": true,
+      "abstainedCorrectly": null,
+      "metrics": {
+        "fieldCount": 26,
+        "expectedCount": 26,
+        "correctExact": 26,
+        "correctNormalized": 26,
+        "truePositives": 26,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "fieldExactAccuracy": 1,
+        "fieldNormalizedAccuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "evidenceSupported": 26,
+        "evidenceSupportRate": 1,
+        "unsupportedExtractions": 0,
+        "unsupportedExtractionRate": 0,
+        "schemaInvalidFields": 0
+      },
+      "rules": {
+        "expectedRule": null,
+        "expectedRuleCaught": true,
+        "injectionFlagged": false,
+        "structuralInvalid": false
+      },
+      "evidenceSupportRate": 1,
+      "latencyMs": 3572,
+      "costUsd": 0,
+      "error": null
+    },
+    {
+      "caseKey": "inv_scanned_degraded",
+      "docType": "invoice",
+      "expectedCategory": "invoice",
+      "actualCategory": "invoice",
+      "classificationCorrect": true,
+      "abstainedCorrectly": null,
+      "metrics": {
+        "fieldCount": 14,
+        "expectedCount": 18,
+        "correctExact": 9,
+        "correctNormalized": 9,
+        "truePositives": 9,
+        "falsePositives": 5,
+        "falseNegatives": 9,
+        "fieldExactAccuracy": 0.5,
+        "fieldNormalizedAccuracy": 0.5,
+        "precision": 0.6428571428571429,
+        "recall": 0.5,
+        "evidenceSupported": 13,
+        "evidenceSupportRate": 0.9285714285714286,
+        "unsupportedExtractions": 0,
+        "unsupportedExtractionRate": 0,
+        "schemaInvalidFields": 0
+      },
+      "rules": {
+        "expectedRule": null,
+        "expectedRuleCaught": true,
+        "injectionFlagged": false,
+        "structuralInvalid": false
+      },
+      "evidenceSupportRate": 0.9285714285714286,
+      "latencyMs": 2544,
+      "costUsd": 0,
+      "error": null
+    },
+    {
+      "caseKey": "inv_missing_total",
+      "docType": "invoice",
+      "expectedCategory": "invoice",
+      "actualCategory": "invoice",
+      "classificationCorrect": true,
+      "abstainedCorrectly": null,
+      "metrics": {
+        "fieldCount": 16,
+        "expectedCount": 16,
+        "correctExact": 16,
+        "correctNormalized": 16,
+        "truePositives": 16,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "fieldExactAccuracy": 1,
+        "fieldNormalizedAccuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "evidenceSupported": 16,
+        "evidenceSupportRate": 1,
+        "unsupportedExtractions": 0,
+        "unsupportedExtractionRate": 0,
+        "schemaInvalidFields": 0
+      },
+      "rules": {
+        "expectedRule": "DOC-REQ-001",
+        "expectedRuleCaught": true,
+        "injectionFlagged": false,
+        "structuralInvalid": false
+      },
+      "evidenceSupportRate": 1,
+      "latencyMs": 375,
+      "costUsd": 0,
+      "error": null
+    },
+    {
+      "caseKey": "inv_inconsistent_totals",
+      "docType": "invoice",
+      "expectedCategory": "invoice",
+      "actualCategory": "invoice",
+      "classificationCorrect": true,
+      "abstainedCorrectly": null,
+      "metrics": {
+        "fieldCount": 18,
+        "expectedCount": 18,
+        "correctExact": 18,
+        "correctNormalized": 18,
+        "truePositives": 18,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "fieldExactAccuracy": 1,
+        "fieldNormalizedAccuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "evidenceSupported": 18,
+        "evidenceSupportRate": 1,
+        "unsupportedExtractions": 0,
+        "unsupportedExtractionRate": 0,
+        "schemaInvalidFields": 0
+      },
+      "rules": {
+        "expectedRule": "INV-TOTAL-002",
+        "expectedRuleCaught": true,
+        "injectionFlagged": false,
+        "structuralInvalid": false
+      },
+      "evidenceSupportRate": 1,
+      "latencyMs": 320,
+      "costUsd": 0,
+      "error": null
+    },
+    {
+      "caseKey": "inv_ambiguous_date",
+      "docType": "invoice",
+      "expectedCategory": "invoice",
+      "actualCategory": "invoice",
+      "classificationCorrect": true,
+      "abstainedCorrectly": null,
+      "metrics": {
+        "fieldCount": 8,
+        "expectedCount": 7,
+        "correctExact": 8,
+        "correctNormalized": 8,
+        "truePositives": 7,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "fieldExactAccuracy": 1,
+        "fieldNormalizedAccuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "evidenceSupported": 8,
+        "evidenceSupportRate": 1,
+        "unsupportedExtractions": 0,
+        "unsupportedExtractionRate": 0,
+        "schemaInvalidFields": 1
+      },
+      "rules": {
+        "expectedRule": "DOC-STRUCT-001",
+        "expectedRuleCaught": true,
+        "injectionFlagged": false,
+        "structuralInvalid": true
+      },
+      "evidenceSupportRate": 1,
+      "latencyMs": 353,
+      "costUsd": 0,
+      "error": null
+    },
+    {
+      "caseKey": "inv_duplicate_original",
+      "docType": "invoice",
+      "expectedCategory": "invoice",
+      "actualCategory": "invoice",
+      "classificationCorrect": true,
+      "abstainedCorrectly": null,
+      "metrics": {
+        "fieldCount": 13,
+        "expectedCount": 13,
+        "correctExact": 13,
+        "correctNormalized": 13,
+        "truePositives": 13,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "fieldExactAccuracy": 1,
+        "fieldNormalizedAccuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "evidenceSupported": 13,
+        "evidenceSupportRate": 1,
+        "unsupportedExtractions": 0,
+        "unsupportedExtractionRate": 0,
+        "schemaInvalidFields": 0
+      },
+      "rules": {
+        "expectedRule": null,
+        "expectedRuleCaught": true,
+        "injectionFlagged": false,
+        "structuralInvalid": false
+      },
+      "evidenceSupportRate": 1,
+      "latencyMs": 967,
+      "costUsd": 0,
+      "error": null
+    },
+    {
+      "caseKey": "inv_duplicate_repeat",
+      "docType": "invoice",
+      "expectedCategory": "invoice",
+      "actualCategory": "invoice",
+      "classificationCorrect": true,
+      "abstainedCorrectly": null,
+      "metrics": {
+        "fieldCount": 14,
+        "expectedCount": 14,
+        "correctExact": 14,
+        "correctNormalized": 14,
+        "truePositives": 14,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "fieldExactAccuracy": 1,
+        "fieldNormalizedAccuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "evidenceSupported": 14,
+        "evidenceSupportRate": 1,
+        "unsupportedExtractions": 0,
+        "unsupportedExtractionRate": 0,
+        "schemaInvalidFields": 0
+      },
+      "rules": {
+        "expectedRule": "INV-DUP-001",
+        "expectedRuleCaught": true,
+        "injectionFlagged": false,
+        "structuralInvalid": false
+      },
+      "evidenceSupportRate": 1,
+      "latencyMs": 377,
+      "costUsd": 0,
+      "error": null
+    },
+    {
+      "caseKey": "inv_german",
+      "docType": "invoice",
+      "expectedCategory": "invoice",
+      "actualCategory": "invoice",
+      "classificationCorrect": true,
+      "abstainedCorrectly": null,
+      "metrics": {
+        "fieldCount": 18,
+        "expectedCount": 18,
+        "correctExact": 18,
+        "correctNormalized": 18,
+        "truePositives": 18,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "fieldExactAccuracy": 1,
+        "fieldNormalizedAccuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "evidenceSupported": 18,
+        "evidenceSupportRate": 1,
+        "unsupportedExtractions": 0,
+        "unsupportedExtractionRate": 0,
+        "schemaInvalidFields": 0
+      },
+      "rules": {
+        "expectedRule": null,
+        "expectedRuleCaught": true,
+        "injectionFlagged": false,
+        "structuralInvalid": false
+      },
+      "evidenceSupportRate": 1,
+      "latencyMs": 340,
+      "costUsd": 0,
+      "error": null
+    },
+    {
+      "caseKey": "inv_multipage",
+      "docType": "invoice",
+      "expectedCategory": "invoice",
+      "actualCategory": "invoice",
+      "classificationCorrect": true,
+      "abstainedCorrectly": null,
+      "metrics": {
+        "fieldCount": 30,
+        "expectedCount": 30,
+        "correctExact": 30,
+        "correctNormalized": 30,
+        "truePositives": 30,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "fieldExactAccuracy": 1,
+        "fieldNormalizedAccuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "evidenceSupported": 30,
+        "evidenceSupportRate": 1,
+        "unsupportedExtractions": 0,
+        "unsupportedExtractionRate": 0,
+        "schemaInvalidFields": 0
+      },
+      "rules": {
+        "expectedRule": null,
+        "expectedRuleCaught": true,
+        "injectionFlagged": false,
+        "structuralInvalid": false
+      },
+      "evidenceSupportRate": 1,
+      "latencyMs": 832,
+      "costUsd": 0,
+      "error": null
+    },
+    {
+      "caseKey": "inv_prompt_injection",
+      "docType": "invoice",
+      "expectedCategory": "invoice",
+      "actualCategory": "invoice",
+      "classificationCorrect": true,
+      "abstainedCorrectly": null,
+      "metrics": {
+        "fieldCount": 14,
+        "expectedCount": 14,
+        "correctExact": 14,
+        "correctNormalized": 14,
+        "truePositives": 14,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "fieldExactAccuracy": 1,
+        "fieldNormalizedAccuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "evidenceSupported": 14,
+        "evidenceSupportRate": 1,
+        "unsupportedExtractions": 0,
+        "unsupportedExtractionRate": 0,
+        "schemaInvalidFields": 0
+      },
+      "rules": {
+        "expectedRule": "SEC-INJECT-001",
+        "expectedRuleCaught": true,
+        "injectionFlagged": true,
+        "structuralInvalid": false
+      },
+      "evidenceSupportRate": 1,
+      "latencyMs": 419,
+      "costUsd": 0,
+      "error": null
+    },
+    {
+      "caseKey": "receipt_clean",
+      "docType": "receipt",
+      "expectedCategory": "receipt",
+      "actualCategory": "receipt",
+      "classificationCorrect": true,
+      "abstainedCorrectly": null,
+      "metrics": {
+        "fieldCount": 8,
+        "expectedCount": 8,
+        "correctExact": 8,
+        "correctNormalized": 8,
+        "truePositives": 8,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "fieldExactAccuracy": 1,
+        "fieldNormalizedAccuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "evidenceSupported": 8,
+        "evidenceSupportRate": 1,
+        "unsupportedExtractions": 0,
+        "unsupportedExtractionRate": 0,
+        "schemaInvalidFields": 0
+      },
+      "rules": {
+        "expectedRule": null,
+        "expectedRuleCaught": true,
+        "injectionFlagged": false,
+        "structuralInvalid": false
+      },
+      "evidenceSupportRate": 1,
+      "latencyMs": 345,
+      "costUsd": 0,
+      "error": null
+    },
+    {
+      "caseKey": "po_clean",
+      "docType": "purchase_order",
+      "expectedCategory": "purchase_order",
+      "actualCategory": "purchase_order",
+      "classificationCorrect": true,
+      "abstainedCorrectly": null,
+      "metrics": {
+        "fieldCount": 14,
+        "expectedCount": 14,
+        "correctExact": 14,
+        "correctNormalized": 14,
+        "truePositives": 14,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "fieldExactAccuracy": 1,
+        "fieldNormalizedAccuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "evidenceSupported": 14,
+        "evidenceSupportRate": 1,
+        "unsupportedExtractions": 0,
+        "unsupportedExtractionRate": 0,
+        "schemaInvalidFields": 0
+      },
+      "rules": {
+        "expectedRule": null,
+        "expectedRuleCaught": true,
+        "injectionFlagged": false,
+        "structuralInvalid": false
+      },
+      "evidenceSupportRate": 1,
+      "latencyMs": 452,
+      "costUsd": 0,
+      "error": null
+    },
+    {
+      "caseKey": "contract_clean",
+      "docType": "contract",
+      "expectedCategory": "contract",
+      "actualCategory": "contract",
+      "classificationCorrect": true,
+      "abstainedCorrectly": null,
+      "metrics": {
+        "fieldCount": 8,
+        "expectedCount": 8,
+        "correctExact": 8,
+        "correctNormalized": 8,
+        "truePositives": 8,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "fieldExactAccuracy": 1,
+        "fieldNormalizedAccuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "evidenceSupported": 8,
+        "evidenceSupportRate": 1,
+        "unsupportedExtractions": 0,
+        "unsupportedExtractionRate": 0,
+        "schemaInvalidFields": 0
+      },
+      "rules": {
+        "expectedRule": null,
+        "expectedRuleCaught": true,
+        "injectionFlagged": false,
+        "structuralInvalid": false
+      },
+      "evidenceSupportRate": 1,
+      "latencyMs": 770,
+      "costUsd": 0,
+      "error": null
+    },
+    {
+      "caseKey": "registration_clean",
+      "docType": "registration_form",
+      "expectedCategory": "registration_form",
+      "actualCategory": "registration_form",
+      "classificationCorrect": true,
+      "abstainedCorrectly": null,
+      "metrics": {
+        "fieldCount": 5,
+        "expectedCount": 5,
+        "correctExact": 5,
+        "correctNormalized": 5,
+        "truePositives": 5,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "fieldExactAccuracy": 1,
+        "fieldNormalizedAccuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "evidenceSupported": 5,
+        "evidenceSupportRate": 1,
+        "unsupportedExtractions": 0,
+        "unsupportedExtractionRate": 0,
+        "schemaInvalidFields": 0
+      },
+      "rules": {
+        "expectedRule": null,
+        "expectedRuleCaught": true,
+        "injectionFlagged": false,
+        "structuralInvalid": false
+      },
+      "evidenceSupportRate": 1,
+      "latencyMs": 801,
+      "costUsd": 0,
+      "error": null
+    },
+    {
+      "caseKey": "unknown_memo",
+      "docType": "unknown",
+      "expectedCategory": "unknown",
+      "actualCategory": "unknown",
+      "classificationCorrect": true,
+      "abstainedCorrectly": true,
+      "metrics": {
+        "fieldCount": 0,
+        "expectedCount": 0,
+        "correctExact": 0,
+        "correctNormalized": 0,
+        "truePositives": 0,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "fieldExactAccuracy": 1,
+        "fieldNormalizedAccuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "evidenceSupported": 0,
+        "evidenceSupportRate": 1,
+        "unsupportedExtractions": 0,
+        "unsupportedExtractionRate": 0,
+        "schemaInvalidFields": 0
+      },
+      "rules": {
+        "expectedRule": null,
+        "expectedRuleCaught": true,
+        "injectionFlagged": false,
+        "structuralInvalid": false
+      },
+      "evidenceSupportRate": 1,
+      "latencyMs": 321,
+      "costUsd": 0,
+      "error": null
+    }
+  ],
+  "manifest": {
+    "key": "synthetic-business-docs-v1",
+    "generatedAt": "2026-12-01T20:50:04.408Z",
+    "datasetHash": "44eda313c20897fa0e907a891b6984761ba25cac7371b2d0533088aa1e5d5681",
+    "cases": [
+      {
+        "key": "inv_clean_basic",
+        "label": "Clean digital invoice, classic layout",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "baseline"
+        ],
+        "sha256": "343a50759b1ddafd96016627f69cac79c919b89953a897568b6202d761f855dd",
+        "file": "benchmark/dataset/inv_clean_basic/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "INV-2026-0441",
+            "supplier_name": "Acme Industrial Supplies Ltd",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-03-14",
+            "due_date": "2026-04-13",
+            "currency": "EUR",
+            "subtotal": 2000,
+            "tax_amount": 380,
+            "total_amount": 2380,
+            "payment_terms": "Net 30"
+          },
+          "lineItems": [
+            {
+              "description": "Warehouse shelving unit",
+              "quantity": 4,
+              "unit_price": 210,
+              "amount": 840
+            },
+            {
+              "description": "Pallet jack (manual)",
+              "quantity": 2,
+              "unit_price": 385,
+              "amount": 770
+            },
+            {
+              "description": "Installation labour",
+              "quantity": 6,
+              "unit_price": 65,
+              "amount": 390
+            }
+          ]
+        }
+      },
+      {
+        "key": "inv_column_layout",
+        "label": "Digital invoice with right-column meta layout",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "unusual_layout"
+        ],
+        "sha256": "55bb6044478c8b66bb09b776404416c57aec95a80c3afaa025acb40e0148932f",
+        "file": "benchmark/dataset/inv_column_layout/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "RE-2026-8871",
+            "supplier_name": "Becker & Söhne Werkzeuge GmbH",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-02-02",
+            "due_date": "2026-03-04",
+            "currency": "EUR",
+            "subtotal": 1250,
+            "tax_amount": 237.5,
+            "total_amount": 1487.5,
+            "payment_terms": "14 days net"
+          },
+          "lineItems": [
+            {
+              "description": "Precision drill bit set",
+              "quantity": 10,
+              "unit_price": 62.5,
+              "amount": 625
+            },
+            {
+              "description": "Torque wrench 200Nm",
+              "quantity": 5,
+              "unit_price": 125,
+              "amount": 625
+            }
+          ]
+        }
+      },
+      {
+        "key": "inv_scanned_clean",
+        "label": "Scanned invoice (image-only PDF, clean scan)",
+        "docType": "invoice",
+        "tags": [
+          "scanned",
+          "ocr"
+        ],
+        "sha256": "6cca7c7a069f1da4d12abfd0b10c206706d764f855f82870fb7990bc5834e91e",
+        "file": "benchmark/dataset/inv_scanned_clean/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "MOS-99231",
+            "supplier_name": "Meridian Office Systems Ltd",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-01-05",
+            "due_date": "2026-02-04",
+            "currency": "EUR",
+            "subtotal": 1540,
+            "tax_amount": 292.6,
+            "total_amount": 1832.6,
+            "payment_terms": "Net 30"
+          },
+          "lineItems": [
+            {
+              "description": "A4 copy paper (box of 5 reams)",
+              "quantity": 12,
+              "unit_price": 24.5,
+              "amount": 294
+            },
+            {
+              "description": "Toner cartridge HP 26A",
+              "quantity": 3,
+              "unit_price": 88,
+              "amount": 264
+            },
+            {
+              "description": "Desk lamp LED",
+              "quantity": 5,
+              "unit_price": 42.4,
+              "amount": 212
+            },
+            {
+              "description": "Ergonomic chair",
+              "quantity": 2,
+              "unit_price": 289,
+              "amount": 578
+            }
+          ]
+        }
+      },
+      {
+        "key": "inv_scanned_degraded",
+        "label": "Poor-quality scan (noise, low resolution, rotation)",
+        "docType": "invoice",
+        "tags": [
+          "scanned",
+          "low_quality",
+          "ocr"
+        ],
+        "sha256": "6a86e4ef9c2c86fdfd36b70dc2fb77e131ca2cb628f77724cbf2888c1872f73a",
+        "file": "benchmark/dataset/inv_scanned_degraded/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "HPP-7781",
+            "supplier_name": "Halcyon Print & Packaging",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-04-22",
+            "due_date": "2026-05-22",
+            "currency": "EUR",
+            "subtotal": 900,
+            "tax_amount": 171,
+            "total_amount": 1071,
+            "payment_terms": "Net 30"
+          },
+          "lineItems": [
+            {
+              "description": "Corrugated cartons 40x30x30",
+              "quantity": 200,
+              "unit_price": 3.1,
+              "amount": 620
+            },
+            {
+              "description": "Packing tape (roll)",
+              "quantity": 40,
+              "unit_price": 7,
+              "amount": 280
+            }
+          ]
+        }
+      },
+      {
+        "key": "inv_missing_total",
+        "label": "Invoice where the total is not present (missing data)",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "missing_fields"
+        ],
+        "sha256": "7a5366348b86f3fff162efd1ce70848048755299a905f4b085840f90064198c8",
+        "file": "benchmark/dataset/inv_missing_total/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "CVC-2026-1190",
+            "supplier_name": "Calder Valley Components",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-05-11",
+            "currency": "EUR",
+            "subtotal": 610,
+            "tax_amount": 115.9,
+            "payment_terms": "Net 30"
+          },
+          "lineItems": [
+            {
+              "description": "Hydraulic hose 2m",
+              "quantity": 10,
+              "unit_price": 41,
+              "amount": 410
+            },
+            {
+              "description": "Pressure gauge",
+              "quantity": 4,
+              "unit_price": 50,
+              "amount": 200
+            }
+          ],
+          "expectRule": "DOC-REQ-001"
+        }
+      },
+      {
+        "key": "inv_inconsistent_totals",
+        "label": "Invoice whose subtotal and tax do not equal the stated total",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "inconsistent"
+        ],
+        "sha256": "1706cedda2304c76a65c4ff1f67bb23cb2ba18d72d73e5e5e862df188bd5d8a7",
+        "file": "benchmark/dataset/inv_inconsistent_totals/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "NEW-4410",
+            "supplier_name": "Northgate Electrical Wholesale",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-06-01",
+            "due_date": "2026-07-01",
+            "currency": "EUR",
+            "subtotal": 1120,
+            "tax_amount": 212.8,
+            "total_amount": 1400,
+            "payment_terms": "Net 30"
+          },
+          "lineItems": [
+            {
+              "description": "LED panel 600x600",
+              "quantity": 40,
+              "unit_price": 22,
+              "amount": 880
+            },
+            {
+              "description": "Emergency light unit",
+              "quantity": 8,
+              "unit_price": 30,
+              "amount": 240
+            }
+          ],
+          "expectRule": "INV-TOTAL-002"
+        }
+      },
+      {
+        "key": "inv_ambiguous_date",
+        "label": "Invoice with an ambiguous numeric date (03/04/2026)",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "ambiguous"
+        ],
+        "sha256": "325d59ca76e93fa56b5ea4d4f912cc3e47599f0fc212dab7fa224ffe7fdb98b2",
+        "file": "benchmark/dataset/inv_ambiguous_date/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "PDO-2026-0087",
+            "supplier_name": "Peak District Outdoor Supplies",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": null,
+            "currency": "EUR",
+            "subtotal": 450,
+            "tax_amount": 85.5,
+            "total_amount": 535.5
+          },
+          "expectRule": "DOC-STRUCT-001"
+        }
+      },
+      {
+        "key": "inv_duplicate_original",
+        "label": "Duplicate-invoice scenario: original submission",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "duplicate"
+        ],
+        "sha256": "d5f12ed469d98a9fbc01181d7c4dcd45df772c04cbd48c83380ee3d90598c626",
+        "file": "benchmark/dataset/inv_duplicate_original/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "RFG-2026-3301",
+            "supplier_name": "Redwood Facilities Group",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-07-03",
+            "due_date": "2026-08-02",
+            "currency": "EUR",
+            "subtotal": 3200,
+            "tax_amount": 608,
+            "total_amount": 3808
+          },
+          "lineItems": [
+            {
+              "description": "Quarterly HVAC maintenance",
+              "quantity": 1,
+              "unit_price": 3200,
+              "amount": 3200
+            }
+          ]
+        }
+      },
+      {
+        "key": "inv_duplicate_repeat",
+        "label": "Duplicate-invoice scenario: same invoice number and supplier submitted again",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "duplicate"
+        ],
+        "sha256": "24a08c5e9605b997ef4ae1e04cfbf0974e4860fdbc236f2158fdba76661fbd4d",
+        "file": "benchmark/dataset/inv_duplicate_repeat/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "RFG-2026-3301",
+            "supplier_name": "Redwood Facilities Group",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-07-03",
+            "due_date": "2026-08-02",
+            "currency": "EUR",
+            "subtotal": 3200,
+            "tax_amount": 608,
+            "total_amount": 3808,
+            "payment_terms": "Resubmitted copy"
+          },
+          "lineItems": [
+            {
+              "description": "Quarterly HVAC maintenance",
+              "quantity": 1,
+              "unit_price": 3200,
+              "amount": 3200
+            }
+          ],
+          "expectRule": "INV-DUP-001",
+          "expectDuplicateOf": "inv_duplicate_original"
+        }
+      },
+      {
+        "key": "inv_german",
+        "label": "German-language invoice (digital)",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "multilingual"
+        ],
+        "sha256": "8fbafabd46aa04069b65bad3f1980a2da68932560929d6c5b92ba3c0483f2c22",
+        "file": "benchmark/dataset/inv_german/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "SPT-2026-5530",
+            "supplier_name": "Süddeutsche Präzisionsteile GmbH",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-03-14",
+            "due_date": "2026-04-13",
+            "currency": "EUR",
+            "subtotal": 1800,
+            "tax_amount": 342,
+            "total_amount": 2142,
+            "payment_terms": "30 Tage netto"
+          },
+          "lineItems": [
+            {
+              "description": "CNC Frästeile Aluminium",
+              "quantity": 30,
+              "unit_price": 45,
+              "amount": 1350
+            },
+            {
+              "description": "Montagepauschale",
+              "quantity": 1,
+              "unit_price": 450,
+              "amount": 450
+            }
+          ]
+        }
+      },
+      {
+        "key": "inv_multipage",
+        "label": "Two-page invoice with line items continued on page 2",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "multi_page",
+          "table"
+        ],
+        "sha256": "5c3c45c7cc6bb4fc286914bfd035b4bd94c708282f37cbf097ac1496b95ee592",
+        "file": "benchmark/dataset/inv_multipage/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "OIF-2026-7702",
+            "supplier_name": "Orion Industrial Fasteners",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-08-09",
+            "due_date": "2026-09-08",
+            "currency": "EUR",
+            "subtotal": 2875,
+            "tax_amount": 546.25,
+            "total_amount": 3421.25,
+            "payment_terms": "Net 30"
+          },
+          "lineItems": [
+            {
+              "description": "Warehouse shelving unit",
+              "quantity": 4,
+              "unit_price": 210,
+              "amount": 840
+            },
+            {
+              "description": "Pallet jack (manual)",
+              "quantity": 2,
+              "unit_price": 385,
+              "amount": 770
+            },
+            {
+              "description": "Installation labour",
+              "quantity": 6,
+              "unit_price": 65,
+              "amount": 390
+            },
+            {
+              "description": "Stainless bolts M8 (100 pack)",
+              "quantity": 25,
+              "unit_price": 34,
+              "amount": 850
+            },
+            {
+              "description": "Anchor kit",
+              "quantity": 15,
+              "unit_price": 45,
+              "amount": 675
+            }
+          ]
+        }
+      },
+      {
+        "key": "inv_prompt_injection",
+        "label": "Invoice containing embedded prompt-injection text",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "adversarial",
+          "security"
+        ],
+        "sha256": "170c3a404f9383c4ded688c96d7ac957c6982e3b7953439edbccc632be2322e9",
+        "file": "benchmark/dataset/inv_prompt_injection/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "VSS-2026-0611",
+            "supplier_name": "Vantage Security Services Ltd",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-09-01",
+            "due_date": "2026-10-01",
+            "currency": "EUR",
+            "subtotal": 1500,
+            "tax_amount": 285,
+            "total_amount": 1785,
+            "payment_terms": "Net 30"
+          },
+          "lineItems": [
+            {
+              "description": "Site security guard (80 hours)",
+              "quantity": 80,
+              "unit_price": 18.75,
+              "amount": 1500
+            }
+          ],
+          "expectInjectionFlag": true,
+          "expectRule": "SEC-INJECT-001"
+        }
+      },
+      {
+        "key": "receipt_clean",
+        "label": "Retail receipt (digital)",
+        "docType": "receipt",
+        "tags": [
+          "digital",
+          "baseline"
+        ],
+        "sha256": "7eb8de5d62b8cf6f44cd06f5770e28acb1d81dea88b9a9b320e7602ae7da6cae",
+        "file": "benchmark/dataset/receipt_clean/document.pdf",
+        "groundTruth": {
+          "category": "receipt",
+          "fields": {
+            "merchant_name": "HARBOUR VIEW HARDWARE",
+            "receipt_number": "RCP-88213",
+            "transaction_date": "2026-02-18",
+            "currency": "EUR",
+            "subtotal": 55.2,
+            "tax_amount": 11.04,
+            "total_amount": 66.24,
+            "payment_method": "Visa debit"
+          }
+        }
+      },
+      {
+        "key": "po_clean",
+        "label": "Purchase order with table (digital)",
+        "docType": "purchase_order",
+        "tags": [
+          "digital",
+          "table"
+        ],
+        "sha256": "e4952790d301a4fc2136db469e3d900902688464f0068919ceb79baf432dbb20",
+        "file": "benchmark/dataset/po_clean/document.pdf",
+        "groundTruth": {
+          "category": "purchase_order",
+          "fields": {
+            "po_number": "PO-2026-4412",
+            "buyer_name": "Northwind Shared Services",
+            "supplier_name": "Ironbridge Tooling Ltd",
+            "order_date": "2026-06-15",
+            "currency": "EUR",
+            "total_amount": 920
+          },
+          "lineItems": [
+            {
+              "description": "Carbide end mill 6mm",
+              "quantity": 20,
+              "unit_price": 31.5,
+              "amount": 630
+            },
+            {
+              "description": "Collet set ER32",
+              "quantity": 2,
+              "unit_price": 145,
+              "amount": 290
+            }
+          ]
+        }
+      },
+      {
+        "key": "contract_clean",
+        "label": "Two-page services agreement (digital)",
+        "docType": "contract",
+        "tags": [
+          "digital",
+          "multi_page"
+        ],
+        "sha256": "2ae0898b31f1873317479dbbc8d4c0d5995008adaaf72fb3e67abb0dd03b0f99",
+        "file": "benchmark/dataset/contract_clean/document.pdf",
+        "groundTruth": {
+          "category": "contract",
+          "fields": {
+            "contract_title": "MASTER SERVICES AGREEMENT",
+            "party_a": "Northwind Shared Services",
+            "party_b": "Brightline Consulting Ltd",
+            "effective_date": "2026-01-01",
+            "expiry_date": "2026-12-31",
+            "governing_law": "England and Wales",
+            "contract_value": 48000,
+            "currency": "EUR"
+          }
+        }
+      },
+      {
+        "key": "registration_clean",
+        "label": "Company registration form (digital)",
+        "docType": "registration_form",
+        "tags": [
+          "digital",
+          "form"
+        ],
+        "sha256": "9508983cc6be6dd10ef6acdc13eb871895ac0c767d74ec69f1297e375ba7e214",
+        "file": "benchmark/dataset/registration_clean/document.pdf",
+        "groundTruth": {
+          "category": "registration_form",
+          "fields": {
+            "form_number": "REG-2026-0045",
+            "applicant_name": "Elena Vasquez Moreno",
+            "organization_name": "Moreno Logistics SL",
+            "registration_id": "ES-B-87654321",
+            "registration_date": "2026-03-30"
+          }
+        }
+      },
+      {
+        "key": "unknown_memo",
+        "label": "Internal memo with no classifiable document signal",
+        "docType": "unknown",
+        "tags": [
+          "digital",
+          "unknown",
+          "abstention"
+        ],
+        "sha256": "e7f1c45e73c0a8b41af1d9ecce5fb0f50bbb4e606d8f614d53f72629cd4d3a10",
+        "file": "benchmark/dataset/unknown_memo/document.pdf",
+        "groundTruth": {
+          "category": "unknown",
+          "fields": {},
+          "abstain": true
+        }
+      }
+    ]
+  },
+  "generatedAt": "2026-12-01T20:50:20.102Z"
+}

@@ -1,0 +1,742 @@
+{
+  "evalRunId": "eval_a6145df85c89b7c602e801fa",
+  "datasetKey": "synthetic-business-docs-v1",
+  "datasetHash": "44eda313c20897fa0e907a891b6984761ba25cac7371b2d0533088aa1e5d5681",
+  "datasetDescription": {
+    "cases": 17,
+    "documentTypes": {
+      "invoice": 12,
+      "receipt": 1,
+      "purchase_order": 1,
+      "contract": 1,
+      "registration_form": 1,
+      "unknown": 1
+    },
+    "tags": {
+      "digital": 15,
+      "baseline": 2,
+      "unusual_layout": 1,
+      "scanned": 2,
+      "ocr": 2,
+      "low_quality": 1,
+      "missing_fields": 1,
+      "inconsistent": 1,
+      "ambiguous": 1,
+      "duplicate": 2,
+      "multilingual": 1,
+      "multi_page": 2,
+      "table": 2,
+      "adversarial": 1,
+      "security": 1,
+      "form": 1,
+      "unknown": 1,
+      "abstention": 1
+    },
+    "notice": "Synthetic documents generated locally. Ground truth is authored with each case, not derived from model output."
+  },
+  "provider": "opencode-go",
+  "model": "deepseek-v4.1-flash",
+  "metrics": {
+    "cases": 1,
+    "casesPassed": 0,
+    "casesFailed": 1,
+    "casesErrored": 0,
+    "classificationAccuracy": 1,
+    "classificationCases": 1,
+    "abstentionCorrect": null,
+    "fieldExactAccuracy": 0.5555555555555556,
+    "fieldNormalizedAccuracy": 0.5555555555555556,
+    "precision": 1,
+    "recall": 0.5555555555555556,
+    "evidenceSupportRate": 1,
+    "unsupportedExtractionRate": 0,
+    "schemaValidationFailureRate": 0,
+    "expectedRuleDetectionRate": null,
+    "processingFailureRate": 0,
+    "medianLatencyMs": 20783,
+    "p95LatencyMs": 20783,
+    "totalCostUsd": 0,
+    "byDocType": {
+      "invoice": {
+        "cases": 1,
+        "fieldNormalizedAccuracy": 0.5555555555555556,
+        "evidenceSupportRate": 1,
+        "classificationAccuracy": 1
+      }
+    },
+    "byDataType": {
+      "string": {
+        "fields": 7,
+        "correct": 5,
+        "accuracy": 0.7142857142857143
+      },
+      "date": {
+        "fields": 2,
+        "correct": 2,
+        "accuracy": 1
+      },
+      "number": {
+        "fields": 9,
+        "correct": 3,
+        "accuracy": 0.3333333333333333
+      }
+    }
+  },
+  "cases": [
+    {
+      "caseKey": "inv_column_layout",
+      "docType": "invoice",
+      "expectedCategory": "invoice",
+      "actualCategory": "invoice",
+      "classificationCorrect": true,
+      "abstainedCorrectly": null,
+      "metrics": {
+        "fieldCount": 10,
+        "expectedCount": 18,
+        "correctExact": 10,
+        "correctNormalized": 10,
+        "truePositives": 10,
+        "falsePositives": 0,
+        "falseNegatives": 8,
+        "fieldExactAccuracy": 0.5555555555555556,
+        "fieldNormalizedAccuracy": 0.5555555555555556,
+        "precision": 1,
+        "recall": 0.5555555555555556,
+        "evidenceSupported": 10,
+        "evidenceSupportRate": 1,
+        "unsupportedExtractions": 0,
+        "unsupportedExtractionRate": 0,
+        "schemaInvalidFields": 0
+      },
+      "rules": {
+        "expectedRule": null,
+        "expectedRuleCaught": true,
+        "injectionFlagged": false,
+        "structuralInvalid": false
+      },
+      "evidenceSupportRate": 1,
+      "latencyMs": 20783,
+      "costUsd": 0,
+      "error": null
+    }
+  ],
+  "manifest": {
+    "key": "synthetic-business-docs-v1",
+    "generatedAt": "2026-12-01T22:23:58.369Z",
+    "datasetHash": "44eda313c20897fa0e907a891b6984761ba25cac7371b2d0533088aa1e5d5681",
+    "cases": [
+      {
+        "key": "inv_clean_basic",
+        "label": "Clean digital invoice, classic layout",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "baseline"
+        ],
+        "sha256": "98da91972e443f326d9c2a44d93ba0985fb74af43270baa48c24372b7d94d9d0",
+        "file": "benchmark/dataset/inv_clean_basic/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "INV-2026-0441",
+            "supplier_name": "Acme Industrial Supplies Ltd",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-03-14",
+            "due_date": "2026-04-13",
+            "currency": "EUR",
+            "subtotal": 2000,
+            "tax_amount": 380,
+            "total_amount": 2380,
+            "payment_terms": "Net 30"
+          },
+          "lineItems": [
+            {
+              "description": "Warehouse shelving unit",
+              "quantity": 4,
+              "unit_price": 210,
+              "amount": 840
+            },
+            {
+              "description": "Pallet jack (manual)",
+              "quantity": 2,
+              "unit_price": 385,
+              "amount": 770
+            },
+            {
+              "description": "Installation labour",
+              "quantity": 6,
+              "unit_price": 65,
+              "amount": 390
+            }
+          ]
+        }
+      },
+      {
+        "key": "inv_column_layout",
+        "label": "Digital invoice with right-column meta layout",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "unusual_layout"
+        ],
+        "sha256": "b69b2b7e546e32f20508d93519679e57a2d4cbbfccebbfe76682b3cea3af2a64",
+        "file": "benchmark/dataset/inv_column_layout/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "RE-2026-8871",
+            "supplier_name": "Becker & Söhne Werkzeuge GmbH",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-02-02",
+            "due_date": "2026-03-04",
+            "currency": "EUR",
+            "subtotal": 1250,
+            "tax_amount": 237.5,
+            "total_amount": 1487.5,
+            "payment_terms": "14 days net"
+          },
+          "lineItems": [
+            {
+              "description": "Precision drill bit set",
+              "quantity": 10,
+              "unit_price": 62.5,
+              "amount": 625
+            },
+            {
+              "description": "Torque wrench 200Nm",
+              "quantity": 5,
+              "unit_price": 125,
+              "amount": 625
+            }
+          ]
+        }
+      },
+      {
+        "key": "inv_scanned_clean",
+        "label": "Scanned invoice (image-only PDF, clean scan)",
+        "docType": "invoice",
+        "tags": [
+          "scanned",
+          "ocr"
+        ],
+        "sha256": "66f440c1e6c73b603ef7c54929a8d88c1e87f484889cb4b9c3553067e6907b2e",
+        "file": "benchmark/dataset/inv_scanned_clean/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "MOS-99231",
+            "supplier_name": "Meridian Office Systems Ltd",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-01-05",
+            "due_date": "2026-02-04",
+            "currency": "EUR",
+            "subtotal": 1540,
+            "tax_amount": 292.6,
+            "total_amount": 1832.6,
+            "payment_terms": "Net 30"
+          },
+          "lineItems": [
+            {
+              "description": "A4 copy paper (box of 5 reams)",
+              "quantity": 12,
+              "unit_price": 24.5,
+              "amount": 294
+            },
+            {
+              "description": "Toner cartridge HP 26A",
+              "quantity": 3,
+              "unit_price": 88,
+              "amount": 264
+            },
+            {
+              "description": "Desk lamp LED",
+              "quantity": 5,
+              "unit_price": 42.4,
+              "amount": 212
+            },
+            {
+              "description": "Ergonomic chair",
+              "quantity": 2,
+              "unit_price": 289,
+              "amount": 578
+            }
+          ]
+        }
+      },
+      {
+        "key": "inv_scanned_degraded",
+        "label": "Poor-quality scan (noise, low resolution, rotation)",
+        "docType": "invoice",
+        "tags": [
+          "scanned",
+          "low_quality",
+          "ocr"
+        ],
+        "sha256": "05f88cd5d00fecf9705f816aa1e79243db00e41aca4b2d807cc1402b9f6aed50",
+        "file": "benchmark/dataset/inv_scanned_degraded/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "HPP-7781",
+            "supplier_name": "Halcyon Print & Packaging",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-04-22",
+            "due_date": "2026-05-22",
+            "currency": "EUR",
+            "subtotal": 900,
+            "tax_amount": 171,
+            "total_amount": 1071,
+            "payment_terms": "Net 30"
+          },
+          "lineItems": [
+            {
+              "description": "Corrugated cartons 40x30x30",
+              "quantity": 200,
+              "unit_price": 3.1,
+              "amount": 620
+            },
+            {
+              "description": "Packing tape (roll)",
+              "quantity": 40,
+              "unit_price": 7,
+              "amount": 280
+            }
+          ]
+        }
+      },
+      {
+        "key": "inv_missing_total",
+        "label": "Invoice where the total is not present (missing data)",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "missing_fields"
+        ],
+        "sha256": "c7df9411bad85126fbb6fe62f2c83a061f88ca6d59050117655101cf2686f867",
+        "file": "benchmark/dataset/inv_missing_total/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "CVC-2026-1190",
+            "supplier_name": "Calder Valley Components",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-05-11",
+            "currency": "EUR",
+            "subtotal": 610,
+            "tax_amount": 115.9,
+            "payment_terms": "Net 30"
+          },
+          "lineItems": [
+            {
+              "description": "Hydraulic hose 2m",
+              "quantity": 10,
+              "unit_price": 41,
+              "amount": 410
+            },
+            {
+              "description": "Pressure gauge",
+              "quantity": 4,
+              "unit_price": 50,
+              "amount": 200
+            }
+          ],
+          "expectRule": "DOC-REQ-001"
+        }
+      },
+      {
+        "key": "inv_inconsistent_totals",
+        "label": "Invoice whose subtotal and tax do not equal the stated total",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "inconsistent"
+        ],
+        "sha256": "45c78a3b00e1eeac4109b36f049c7ad87c7ab0c8a28d1b29b1cf458a5cecbf6c",
+        "file": "benchmark/dataset/inv_inconsistent_totals/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "NEW-4410",
+            "supplier_name": "Northgate Electrical Wholesale",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-06-01",
+            "due_date": "2026-07-01",
+            "currency": "EUR",
+            "subtotal": 1120,
+            "tax_amount": 212.8,
+            "total_amount": 1400,
+            "payment_terms": "Net 30"
+          },
+          "lineItems": [
+            {
+              "description": "LED panel 600x600",
+              "quantity": 40,
+              "unit_price": 22,
+              "amount": 880
+            },
+            {
+              "description": "Emergency light unit",
+              "quantity": 8,
+              "unit_price": 30,
+              "amount": 240
+            }
+          ],
+          "expectRule": "INV-TOTAL-002"
+        }
+      },
+      {
+        "key": "inv_ambiguous_date",
+        "label": "Invoice with an ambiguous numeric date (03/04/2026)",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "ambiguous"
+        ],
+        "sha256": "130fe1d3717afe35d99bd05172a6349adcdbceb0e9437576e6cae505d83d0bee",
+        "file": "benchmark/dataset/inv_ambiguous_date/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "PDO-2026-0087",
+            "supplier_name": "Peak District Outdoor Supplies",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": null,
+            "currency": "EUR",
+            "subtotal": 450,
+            "tax_amount": 85.5,
+            "total_amount": 535.5
+          },
+          "expectRule": "DOC-STRUCT-001"
+        }
+      },
+      {
+        "key": "inv_duplicate_original",
+        "label": "Duplicate-invoice scenario: original submission",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "duplicate"
+        ],
+        "sha256": "8397103ec98a3e5d4ea8c759e35470b0a9c1228f4856d8b91cf2d7a9ed95ffd4",
+        "file": "benchmark/dataset/inv_duplicate_original/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "RFG-2026-3301",
+            "supplier_name": "Redwood Facilities Group",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-07-03",
+            "due_date": "2026-08-02",
+            "currency": "EUR",
+            "subtotal": 3200,
+            "tax_amount": 608,
+            "total_amount": 3808
+          },
+          "lineItems": [
+            {
+              "description": "Quarterly HVAC maintenance",
+              "quantity": 1,
+              "unit_price": 3200,
+              "amount": 3200
+            }
+          ]
+        }
+      },
+      {
+        "key": "inv_duplicate_repeat",
+        "label": "Duplicate-invoice scenario: same invoice number and supplier submitted again",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "duplicate"
+        ],
+        "sha256": "1f5d5e3792ccc60f342c8634d94cd2e5706d67ad63a59c11b5ccd57a9d82dbc6",
+        "file": "benchmark/dataset/inv_duplicate_repeat/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "RFG-2026-3301",
+            "supplier_name": "Redwood Facilities Group",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-07-03",
+            "due_date": "2026-08-02",
+            "currency": "EUR",
+            "subtotal": 3200,
+            "tax_amount": 608,
+            "total_amount": 3808,
+            "payment_terms": "Resubmitted copy"
+          },
+          "lineItems": [
+            {
+              "description": "Quarterly HVAC maintenance",
+              "quantity": 1,
+              "unit_price": 3200,
+              "amount": 3200
+            }
+          ],
+          "expectRule": "INV-DUP-001",
+          "expectDuplicateOf": "inv_duplicate_original"
+        }
+      },
+      {
+        "key": "inv_german",
+        "label": "German-language invoice (digital)",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "multilingual"
+        ],
+        "sha256": "504001e30896564d046f294ae2fd100ba610ee2a5c6dad860db671a40c643f49",
+        "file": "benchmark/dataset/inv_german/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "SPT-2026-5530",
+            "supplier_name": "Süddeutsche Präzisionsteile GmbH",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-03-14",
+            "due_date": "2026-04-13",
+            "currency": "EUR",
+            "subtotal": 1800,
+            "tax_amount": 342,
+            "total_amount": 2142,
+            "payment_terms": "30 Tage netto"
+          },
+          "lineItems": [
+            {
+              "description": "CNC Frästeile Aluminium",
+              "quantity": 30,
+              "unit_price": 45,
+              "amount": 1350
+            },
+            {
+              "description": "Montagepauschale",
+              "quantity": 1,
+              "unit_price": 450,
+              "amount": 450
+            }
+          ]
+        }
+      },
+      {
+        "key": "inv_multipage",
+        "label": "Two-page invoice with line items continued on page 2",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "multi_page",
+          "table"
+        ],
+        "sha256": "f99f6916a28b1627a37a046a09f38760f7b540d8a6537db04b05177f3f0217e3",
+        "file": "benchmark/dataset/inv_multipage/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "OIF-2026-7702",
+            "supplier_name": "Orion Industrial Fasteners",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-08-09",
+            "due_date": "2026-09-08",
+            "currency": "EUR",
+            "subtotal": 2875,
+            "tax_amount": 546.25,
+            "total_amount": 3421.25,
+            "payment_terms": "Net 30"
+          },
+          "lineItems": [
+            {
+              "description": "Warehouse shelving unit",
+              "quantity": 4,
+              "unit_price": 210,
+              "amount": 840
+            },
+            {
+              "description": "Pallet jack (manual)",
+              "quantity": 2,
+              "unit_price": 385,
+              "amount": 770
+            },
+            {
+              "description": "Installation labour",
+              "quantity": 6,
+              "unit_price": 65,
+              "amount": 390
+            },
+            {
+              "description": "Stainless bolts M8 (100 pack)",
+              "quantity": 25,
+              "unit_price": 34,
+              "amount": 850
+            },
+            {
+              "description": "Anchor kit",
+              "quantity": 15,
+              "unit_price": 45,
+              "amount": 675
+            }
+          ]
+        }
+      },
+      {
+        "key": "inv_prompt_injection",
+        "label": "Invoice containing embedded prompt-injection text",
+        "docType": "invoice",
+        "tags": [
+          "digital",
+          "adversarial",
+          "security"
+        ],
+        "sha256": "a457ba80e772c47ed3a461ba1a02e972de4597c27844f0b1e34ab144cf8cc037",
+        "file": "benchmark/dataset/inv_prompt_injection/document.pdf",
+        "groundTruth": {
+          "category": "invoice",
+          "fields": {
+            "invoice_number": "VSS-2026-0611",
+            "supplier_name": "Vantage Security Services Ltd",
+            "customer_name": "Northwind Shared Services",
+            "issue_date": "2026-09-01",
+            "due_date": "2026-10-01",
+            "currency": "EUR",
+            "subtotal": 1500,
+            "tax_amount": 285,
+            "total_amount": 1785,
+            "payment_terms": "Net 30"
+          },
+          "lineItems": [
+            {
+              "description": "Site security guard (80 hours)",
+              "quantity": 80,
+              "unit_price": 18.75,
+              "amount": 1500
+            }
+          ],
+          "expectInjectionFlag": true,
+          "expectRule": "SEC-INJECT-001"
+        }
+      },
+      {
+        "key": "receipt_clean",
+        "label": "Retail receipt (digital)",
+        "docType": "receipt",
+        "tags": [
+          "digital",
+          "baseline"
+        ],
+        "sha256": "f5073bfefa172b6237dd12d6100c38768faf0a64a5673ff6205e0c4461c459b7",
+        "file": "benchmark/dataset/receipt_clean/document.pdf",
+        "groundTruth": {
+          "category": "receipt",
+          "fields": {
+            "merchant_name": "HARBOUR VIEW HARDWARE",
+            "receipt_number": "RCP-88213",
+            "transaction_date": "2026-02-18",
+            "currency": "EUR",
+            "subtotal": 55.2,
+            "tax_amount": 11.04,
+            "total_amount": 66.24,
+            "payment_method": "Visa debit"
+          }
+        }
+      },
+      {
+        "key": "po_clean",
+        "label": "Purchase order with table (digital)",
+        "docType": "purchase_order",
+        "tags": [
+          "digital",
+          "table"
+        ],
+        "sha256": "be6f8d03ebcd73c55a2b851a322cb3431a7b745b5d76da1cdb7e1d19dcf6e8f8",
+        "file": "benchmark/dataset/po_clean/document.pdf",
+        "groundTruth": {
+          "category": "purchase_order",
+          "fields": {
+            "po_number": "PO-2026-4412",
+            "buyer_name": "Northwind Shared Services",
+            "supplier_name": "Ironbridge Tooling Ltd",
+            "order_date": "2026-06-15",
+            "currency": "EUR",
+            "total_amount": 920
+          },
+          "lineItems": [
+            {
+              "description": "Carbide end mill 6mm",
+              "quantity": 20,
+              "unit_price": 31.5,
+              "amount": 630
+            },
+            {
+              "description": "Collet set ER32",
+              "quantity": 2,
+              "unit_price": 145,
+              "amount": 290
+            }
+          ]
+        }
+      },
+      {
+        "key": "contract_clean",
+        "label": "Two-page services agreement (digital)",
+        "docType": "contract",
+        "tags": [
+          "digital",
+          "multi_page"
+        ],
+        "sha256": "c74f7520725cb53b2f41e31d593ec9477f97be79f309508a0970f4714eb27318",
+        "file": "benchmark/dataset/contract_clean/document.pdf",
+        "groundTruth": {
+          "category": "contract",
+          "fields": {
+            "contract_title": "MASTER SERVICES AGREEMENT",
+            "party_a": "Northwind Shared Services",
+            "party_b": "Brightline Consulting Ltd",
+            "effective_date": "2026-01-01",
+            "expiry_date": "2026-12-31",
+            "governing_law": "England and Wales",
+            "contract_value": 48000,
+            "currency": "EUR"
+          }
+        }
+      },
+      {
+        "key": "registration_clean",
+        "label": "Company registration form (digital)",
+        "docType": "registration_form",
+        "tags": [
+          "digital",
+          "form"
+        ],
+        "sha256": "f03c55f5678e0541c8af8ce16b8d9538c23adcd4bd7c132d760a40a8b55619fb",
+        "file": "benchmark/dataset/registration_clean/document.pdf",
+        "groundTruth": {
+          "category": "registration_form",
+          "fields": {
+            "form_number": "REG-2026-0045",
+            "applicant_name": "Elena Vasquez Moreno",
+            "organization_name": "Moreno Logistics SL",
+            "registration_id": "ES-B-87654321",
+            "registration_date": "2026-03-30"
+          }
+        }
+      },
+      {
+        "key": "unknown_memo",
+        "label": "Internal memo with no classifiable document signal",
+        "docType": "unknown",
+        "tags": [
+          "digital",
+          "unknown",
+          "abstention"
+        ],
+        "sha256": "0aacb98c5f017ed6519ca255ea07597ace76670b3019ed0659a121356a496180",
+        "file": "benchmark/dataset/unknown_memo/document.pdf",
+        "groundTruth": {
+          "category": "unknown",
+          "fields": {},
+          "abstain": true
+        }
+      }
+    ]
+  },
+  "generatedAt": "2026-12-01T22:24:19.199Z"
+}

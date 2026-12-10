@@ -1,0 +1,353 @@
+import { db, run as sqlRun, withTransaction } from "../db/client";
+import type { PageText } from "../documents/layout";
+import { newId, nowIso } from "../util";
+import { getProvider } from "./providers/registry";
+import type { DocSchema, FieldDef } from "./schemas";
+import { fieldLabel, isRequiredPath, zodForSchema } from "./schemas";
+import type { ExtractionProposal, FieldProposal } from "./types";
+import { normalizeCurrencyValue, normalizeStringValue, parseAmount, parseDateValue } from "./normalize";
+import { associateEvidence, type AssociationResult } from "../evidence/associate";
+
+export type NormalizedField = {
+  path: string;
+  groupKey: string | null;
+  label: string;
+  dataType: string;
+  rawValue: unknown;
+  rawText: string;
+  normalizedValue: unknown;
+  normalizedText: string | null;
+  confidence: number | null;
+  method: "rule" | "model";
+  validationStatus: "valid" | "invalid" | "warning" | "unvalidated";
+  isRequired: boolean;
+  association: AssociationResult;
+  warnings: string[];
+};
+
+export type ExtractionPersistResult = {
+  extractionRunId: string;
+  status: "succeeded" | "failed" | "abstained";
+  fieldCount: number;
+  evidenceSupported: number;
+  diagnostics: Record<string, unknown>;
+};
+
+function groupKeyFor(path: string): string | null {
+  const m = /^(line_items)\[(\d+)\]/.exec(path);
+  return m ? `${m[1]}[${m[2]}]` : null;
+}
+
+const LINE_ITEM_PATH = /^line_items\[(\d+)\]\.(description|quantity|unit_price|amount)$/;
+
+function defForPath(schema: DocSchema, path: string): FieldDef | undefined {
+  const item = LINE_ITEM_PATH.exec(path);
+  if (item) {
+    return schema.fields.find((f) => f.key === "line_items")?.itemFields?.find((f) => f.key === item[2]);
+  }
+  return schema.fields.find((f) => f.key === path);
+}
+
+function rawTextOf(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return JSON.stringify(value);
+}
+
+type NormalizeOutcome = {
+  normalized: unknown;
+  text: string | null;
+  status: "valid" | "invalid" | "warning";
+  warnings: string[];
+};
+
+function normalizeFieldValue(def: FieldDef, value: unknown): NormalizeOutcome {
+  const warnings: string[] = [];
+  if (value === null || value === undefined || value === "") {
+    return { normalized: null, text: null, status: "invalid", warnings: ["Value is empty"] };
+  }
+  switch (def.type) {
+    case "number": {
+      const parsed = parseAmount(value);
+      if (parsed.value === null) {
+        return { normalized: null, text: null, status: "invalid", warnings: [parsed.note ?? "Not a number"] };
+      }
+      if (parsed.ambiguous) warnings.push(parsed.note ?? "Ambiguous numeric format");
+      return {
+        normalized: parsed.value,
+        text: String(parsed.value),
+        status: parsed.ambiguous ? "warning" : "valid",
+        warnings,
+      };
+    }
+    case "date": {
+      const parsed = parseDateValue(value);
+      if (parsed.value === null) {
+        return {
+          normalized: null,
+          text: null,
+          status: "invalid",
+          warnings: [parsed.note ?? "Unparseable date"],
+        };
+      }
+      if (parsed.ambiguous) warnings.push(parsed.note ?? "Ambiguous date");
+      return { normalized: parsed.value, text: parsed.value, status: parsed.ambiguous ? "warning" : "valid", warnings };
+    }
+    case "currency": {
+      const parsed = normalizeCurrencyValue(value);
+      if (parsed.value === null) {
+        return { normalized: null, text: null, status: "invalid", warnings: [parsed.note ?? "Invalid currency"] };
+      }
+      return { normalized: parsed.value, text: parsed.value, status: parsed.ambiguous ? "warning" : "valid", warnings };
+    }
+    default: {
+      const parsed = normalizeStringValue(value);
+      if (parsed.value === null) {
+        return { normalized: null, text: null, status: "invalid", warnings: [parsed.note ?? "Invalid text"] };
+      }
+      return { normalized: parsed.value, text: parsed.value, status: parsed.ambiguous ? "warning" : "valid", warnings };
+    }
+  }
+}
+
+export function buildNormalizedFields(
+  schema: DocSchema,
+  proposals: FieldProposal[],
+  pages: PageText[],
+  providerIsModel: boolean,
+): { fields: NormalizedField[]; unknownPaths: string[]; structuralIssues: string[]; values: Record<string, unknown> } {
+  const fields: NormalizedField[] = [];
+  const unknownPaths: string[] = [];
+  const structuralIssues: string[] = [];
+  const seen = new Set<string>();
+  const values: Record<string, unknown> = {};
+  const lineItems: Record<number, Record<string, unknown>> = {};
+
+  for (const proposal of proposals) {
+    const def = defForPath(schema, proposal.path);
+    if (!def) {
+      unknownPaths.push(proposal.path);
+      continue;
+    }
+    if (seen.has(proposal.path)) {
+      structuralIssues.push(`Duplicate value supplied for ${proposal.path}`);
+      continue;
+    }
+    seen.add(proposal.path);
+
+    const normalized = normalizeFieldValue(def, proposal.value);
+    const association = associateEvidence(pages, proposal, { providerIsModel });
+    if (association.status === "unsupported" || association.status === "none") {
+      structuralIssues.push(`Evidence missing or unverified for ${proposal.path}`);
+    }
+    const warnings = [...normalized.warnings, ...association.warnings];
+    const status: NormalizedField["validationStatus"] =
+      normalized.status === "invalid" ? "invalid" : normalized.status === "warning" ? "warning" : "valid";
+
+    fields.push({
+      path: proposal.path,
+      groupKey: groupKeyFor(proposal.path),
+      label: fieldLabel(schema, proposal.path),
+      dataType: def.type,
+      rawValue: proposal.value,
+      rawText: rawTextOf(proposal.value),
+      normalizedValue: normalized.normalized,
+      normalizedText: normalized.text,
+      confidence: proposal.confidence ?? null,
+      method: proposal.evidence?.method ?? (providerIsModel ? "model" : "rule"),
+      validationStatus: status,
+      isRequired: def.required,
+      association,
+      warnings,
+    });
+
+    if (normalized.normalized !== null) {
+      const item = LINE_ITEM_PATH.exec(proposal.path);
+      if (item) {
+        const idx = Number(item[1]);
+        lineItems[idx] = lineItems[idx] ?? {};
+        lineItems[idx][item[2]] = normalized.normalized;
+      } else {
+        values[proposal.path] = normalized.normalized;
+      }
+    }
+  }
+
+  const orderedItems = Object.keys(lineItems)
+    .map(Number)
+    .sort((a, b) => a - b)
+    .map((idx) => lineItems[idx]);
+  if (orderedItems.length) values.line_items = orderedItems;
+
+  // Defence in depth: re-validate the assembled payload against the declared JSON shape.
+  const parsed = zodForSchema(schema).safeParse(values);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues.slice(0, 10)) {
+      structuralIssues.push(`${issue.path.join(".") || "document"}: ${issue.message}`);
+    }
+  }
+
+  return { fields, unknownPaths, structuralIssues, values };
+}
+
+export async function runExtraction(params: {
+  orgId: string;
+  pipelineRunId: string;
+  documentId: string;
+  documentVersionId: string;
+  schema: DocSchema;
+  pages: PageText[];
+  providerKey: string;
+  model: string;
+  promptVersion: string;
+  documentType: string;
+  classificationConfidence?: number;
+  fileName?: string;
+  sessionId?: string;
+}): Promise<ExtractionPersistResult> {
+  const provider = getProvider(params.providerKey);
+
+  // A stage retry after a successful extraction must reuse the committed result.
+  // Deleting and recreating fields here would cascade into review decisions and
+  // destroy the human audit trail for corrections made in the interim.
+  const existingRun = db.prepare(
+    "SELECT id, status FROM extraction_runs WHERE pipeline_run_id = ? AND status IN ('succeeded','abstained') ORDER BY created_at DESC LIMIT 1",
+  ).get(params.pipelineRunId) as { id: string; status: ExtractionPersistResult["status"] } | undefined;
+  if (existingRun) {
+    const counts = db.prepare(
+      `SELECT COUNT(*) total, SUM(CASE WHEN evidence_status='supported' THEN 1 ELSE 0 END) supported
+       FROM extracted_fields WHERE extraction_run_id = ?`,
+    ).get(existingRun.id) as { total: number; supported: number | null };
+    return {
+      extractionRunId: existingRun.id,
+      status: existingRun.status,
+      fieldCount: counts.total,
+      evidenceSupported: counts.supported ?? 0,
+      diagnostics: { reusedExistingExtraction: true, provider: params.providerKey, model: params.model },
+    };
+  }
+
+  const started = nowIso();
+  const t0 = Date.now();
+  let proposal: ExtractionProposal;
+  try {
+    proposal = await provider.extract({
+      schema: params.schema,
+      documentType: params.documentType,
+      pages: params.pages,
+      fileName: params.fileName,
+      classificationConfidence: params.classificationConfidence,
+      sessionId: params.sessionId,
+    });
+  } catch (err) {
+    const extractionRunId = newId("xrun");
+    sqlRun(
+      `INSERT INTO extraction_runs (id, org_id, pipeline_run_id, document_version_id, provider, model, prompt_version, schema_key,
+        status, raw_response, diagnostics_json, latency_ms, created_at, error)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      extractionRunId, params.orgId, params.pipelineRunId, params.documentVersionId,
+      params.providerKey, params.model, params.promptVersion, params.schema.key,
+      "failed", null, JSON.stringify({ error: (err as Error).message }), Date.now() - t0, started, (err as Error).message,
+    );
+    throw err;
+  }
+
+  const providerIsModel = provider.info.live;
+  const built = buildNormalizedFields(params.schema, proposal.fields, params.pages, providerIsModel);
+  const diagnostics = {
+    provider: proposal.provider,
+    model: proposal.model,
+    promptVersion: proposal.promptVersion,
+    abstentions: proposal.abstained,
+    warnings: proposal.warnings,
+    unknownPaths: built.unknownPaths,
+    structuralIssues: built.structuralIssues,
+    fieldWarnings: built.fields.flatMap((f) => f.warnings.map((w) => `${f.path}: ${w}`)),
+    truncated: params.pages.reduce((sum, page) => sum + page.text.length, 0) > 60_000,
+    pageCount: params.pages.length,
+    inputHash: `${params.providerKey}:${params.model}:${params.schema.key}`,
+  };
+  const status: ExtractionPersistResult["status"] = proposal.fields.length === 0 ? "abstained" : "succeeded";
+  const extractionRunId = newId("xrun");
+  const createdAt = nowIso();
+
+  withTransaction(() => {
+    // Re-running a stage must replace its own outputs, never duplicate them.
+    const existing = db.prepare("SELECT id FROM extraction_runs WHERE pipeline_run_id = ?").all(params.pipelineRunId) as { id: string }[];
+    for (const row of existing) {
+      db.prepare("DELETE FROM extracted_fields WHERE extraction_run_id = ?").run(row.id);
+      db.prepare("DELETE FROM extraction_runs WHERE id = ?").run(row.id);
+    }
+
+    sqlRun(
+      `INSERT INTO extraction_runs (id, org_id, pipeline_run_id, document_version_id, provider, model, prompt_version, schema_key,
+        status, raw_response, parsed_json, diagnostics_json, tokens_in, tokens_out, cost_usd, latency_ms, created_at, error)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      extractionRunId, params.orgId, params.pipelineRunId, params.documentVersionId,
+      proposal.provider, proposal.model, proposal.promptVersion, params.schema.key,
+      status,
+      proposal.rawResponse,
+      JSON.stringify({ values: built.values, raw: Object.fromEntries(built.fields.map((f) => [f.path, f.rawValue])) }),
+      JSON.stringify(diagnostics),
+      proposal.tokensIn ?? null,
+      proposal.tokensOut ?? null,
+      proposal.costUsd ?? null,
+      proposal.latencyMs ?? Date.now() - t0,
+      createdAt,
+      null,
+    );
+
+    for (const field of built.fields) {
+      const fieldId = newId("fld");
+      const now = nowIso();
+      const evidenceStatus = field.association.status;
+      const needsReview = field.validationStatus !== "valid" || evidenceStatus !== "supported";
+      sqlRun(
+        `INSERT INTO extracted_fields (id, org_id, document_id, document_version_id, pipeline_run_id, extraction_run_id, group_key,
+          field_path, label, data_type, value_text, value_json, normalized_text, normalized_json, confidence, method,
+          evidence_status, validation_status, status, is_required, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        fieldId, params.orgId, params.documentId, params.documentVersionId, params.pipelineRunId, extractionRunId,
+        field.groupKey, field.path, field.label, field.dataType,
+        field.rawText || null,
+        JSON.stringify(field.rawValue),
+        field.normalizedText,
+        JSON.stringify(field.normalizedValue),
+        field.confidence, field.method, evidenceStatus, field.validationStatus,
+        needsReview ? "needs_review" : "extracted",
+        field.isRequired ? 1 : 0,
+        now, now,
+      );
+
+      if (field.association.evidence) {
+        const ev = field.association.evidence;
+        sqlRun(
+          `INSERT INTO field_evidence (id, org_id, field_id, document_version_id, page_no, snippet, bbox_json, char_start, char_end,
+            source_kind, method, confidence, verified, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          newId("evd"), params.orgId, fieldId, params.documentVersionId, ev.pageNo,
+          ev.snippet, ev.bbox ? JSON.stringify(ev.bbox) : null, null, null,
+          ev.sourceKind, field.method, ev.confidence, ev.verified ? 1 : 0, nowIso(),
+        );
+      }
+    }
+  });
+
+  const evidenceSupported = built.fields.filter((f) => f.association.status === "supported").length;
+  return {
+    extractionRunId,
+    status,
+    fieldCount: built.fields.length,
+    evidenceSupported,
+    diagnostics,
+  };
+}
+
+export function fieldValueForDisplay(normalizedValue: unknown, dataType: string): string {
+  if (normalizedValue === null || normalizedValue === undefined) return "—";
+  if (dataType === "number" && typeof normalizedValue === "number") {
+    return new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 }).format(normalizedValue);
+  }
+  return String(normalizedValue);
+}

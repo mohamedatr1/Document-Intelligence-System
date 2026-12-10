@@ -1,0 +1,44 @@
+# dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Next.js
+.next/
+out/
+next-env.d.ts
+
+# Runtime data (never commit documents, DB or blobs)
+data/
+!data/.gitkeep
+
+# Generated benchmark PDFs (regenerate with npm run bench:generate)
+benchmark/dataset/
+
+# Test artefacts
+test-results/
+playwright-report/
+coverage/
+
+# Local env and logs
+.env
+.env.local
+*.log
+cookies*.txt
+tsconfig.tsbuildinfo
+*.tsbuildinfo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Backups and release artefacts
+backups/
+backup/
+secrets/
+*.log
+server.log
+server.err.log
+build.log
+bench-*.log
+

@@ -1,0 +1,99 @@
+# Security & Privacy
+
+## 1. Scope and assumptions
+
+This document covers the application as implemented: one Node.js process (Next.js) plus workers, SQLite, and local filesystem storage. It assumes the host is operated by the deploying organisation. It does **not** claim a hardened multi-tenant SaaS posture, external penetration testing, or compliance certification. Where a control depends on infrastructure (disk encryption, backups, network access), that is stated.
+
+## 2. Assets
+
+- Original documents and rendered page images (potentially confidential).
+- Extracted values and evidence, including review decisions and approvals.
+- Identities, sessions, API keys, password hashes.
+- Processing integrity (which version was processed, with which provider/schema, and what a human approved).
+
+## 3. Actors and trust boundaries
+
+| Actor | Trust |
+|---|---|
+| Anonymous internet user | Untrusted; sees login only |
+| Authenticated viewer/reviewer/admin | Authenticated, role-scoped, inside one organisation |
+| API-key integration | Authenticated machine principal, reviewer-level ingestion, one organisation |
+| Uploaded document content | **Untrusted data**, never instructions |
+| External model provider | Untrusted output; optional and disabled by default |
+
+Boundaries: browser ↔ Next.js; Next.js ↔ SQLite/filesystem; worker ↔ providers; organisation ↔ organisation.
+
+## 4. Threat model and controls
+
+| # | Threat | Vector | Controls | Evidence |
+|---|---|---|---|---|
+| 1 | Malicious file upload | Polyglot, spoofed MIME, corrupt PDF, zip bomb | Magic-byte sniffing; declared MIME must match bytes; full PDF parse; encrypted/corrupt rejected; page limit (60); 25 MB limit; image decode + 40 MP pixel budget; no archive handling; files stored outside the web root | `tests/upload-security.test.ts` (9 tests), E2E "rejects a non-document upload safely" |
+| 2 | Parser exploit / code execution | Embedded PDF JavaScript, launch actions | PDF.js `isEvalSupported:false`; documents never opened in a browser viewer; bytes never executed; `/JavaScript`, `/Launch`, `/EmbeddedFile` flagged and audited; page images are the only rendered output | `src/lib/documents/pdf-text.ts`, `file-validation.ts` |
+| 3 | Resource exhaustion | Huge pages, many pages, OCR bombs, upload floods | 25 MB / 60 pages / 40 MP caps; OCR serialised per worker with a 120 s timeout; per-org pending-document cap (500); upload rate limit (60/min/org); login rate limit (20/15 min per IP+email); worker lease bounds stuck stages | `src/lib/ingest/*`, `src/lib/documents/ocr.ts`, `src/lib/http.ts` |
+| 4 | Cross-tenant access | Guessing IDs/URLs, API calls | Every query includes `org_id`; file and page routes re-resolve document → version → blob with the session org; API keys are bound to one org; role checks on mutations | Integration test "tenant isolation"; E2E logs in as Contoso and receives 404 for a Northwind document |
+| 5 | Unauthorised download | Direct storage URL | Blobs are not served statically; no public URLs; content is read only through `/api/documents/:id/file` and page routes after auth; `Cache-Control: private, no-store` | Route implementations |
+| 6 | Prompt injection in documents | Instructions targeting the extractor | Document text delimited as untrusted; system prompt forbids following content instructions; model has no tools; strict JSON schema; unknown paths dropped; every quote verified against our text layer; injection indicators raise warnings/audit; human approval remains mandatory | `tests/validation.test.ts`, `tests/pipeline.integration.test.ts` (injected total remains 1785, not 1.00), benchmark case `inv_prompt_injection` |
+| 7 | Fabricated evidence | Model invents pages/quotes | Page numbers are derived from our text layer, never accepted from the provider; quotes not found are `unsupported`, with no bbox and a blocking validation error; approval is refused for unsupported evidence | `tests/validation.test.ts` "invented quote", `associateEvidence` |
+| 8 | Unsafe output interpretation | Treating JSON as trusted | Zod strict validation; raw vs normalised values separated; no silent coercion; schema failures recorded; no arbitrary actions from output | `tests/schemas.test.ts` |
+| 9 | Credential attacks | Password brute force, session theft | scrypt with per-user salts; generic login error; rate limiting; opaque 32-byte session tokens stored as SHA-256; HttpOnly, SameSite=Lax cookies; server-side expiry; cookie `Secure` when configured | `src/lib/auth/*` |
+| 10 | API key leakage/abuse | Stolen bearer token | Keys shown once, stored as SHA-256, prefixed for identification, revocable, last-used timestamp; per-key rate limit; org-scoped | Settings UI, `api_keys` table |
+| 11 | Authorization bypass through UI | Hidden buttons | Every mutation re-checks role server-side (`requireReviewer`/admin), including bulk actions, approval, reprocess, delete and API keys | `review-service.ts`, route handlers |
+| 12 | Sensitive data in logs | Debugging/log aggregation | Structured logs redact keys matching password/token/secret/cookie/snippet/content/text/prompt; document text is never logged; audit metadata excludes content | `src/lib/observability/logging.ts` |
+| 13 | Temporary file leakage | Extraction temp dirs | No extraction temp files; blobs written with `wx` to a unique temp name then renamed; quarantine directory for rejected bytes (policy-controlled) | `blob-store.ts` |
+| 14 | Retention / deletion failures | Data kept forever | Soft delete stops processing; purge job removes soft-deleted documents past policy, releases blobs, expires sessions/keys/metrics; every purge audited | `src/lib/maintenance/retention.ts`, `npm run retention` |
+| 15 | Data leakage to a model provider | Sending documents externally | Default provider is fully offline; live provider requires explicit env + key; only extracted text is sent (not files); provider status is displayed to users; decision documented | `README.md`, `docs/EVALUATION.md` |
+| 16 | Approval of unverified data | Workflow shortcuts | Server-enforced gate: required approvals, evidence, zero error rules; snapshot hash; reopening revokes | Integration tests, `approvalReadiness` |
+
+## 5. Adversarial test coverage
+
+- Prompt-injection PDF: injection lines present, real total preserved, `SEC-INJECT-001` raised.
+- Fake PDF with script content: rejected before parsing.
+- MIME mismatch: rejected.
+- Oversized and corrupt PDFs: rejected.
+- Invented evidence quote: marked unsupported with no coordinates.
+- Unsupported-evidence field: approval API refuses.
+- Cross-organisation document access: 404 at page, file and image routes.
+- Worker crash during a stage: lease reclaimed and job retried.
+- Permanent extraction failure: run failed, OCR preserved, error recorded.
+- Duplicate invoice: business rule blocks approval.
+- Ambiguous date: no guessed value; structural error raised.
+
+## 6. Data handling and provider limitations
+
+- OCR (Tesseract WASM), PDF parsing and extraction run on the host. The default configuration makes **no external network calls** during processing.
+- If `DOC_INTEL_EXTRACTION_PROVIDER=openai` with a key, the extractor sends **page text only** to the configured endpoint. Document bytes and page images are not sent. The provider's retention, residency and training policies are outside this application's control and must be assessed by the deploying organisation.
+- A dedicated OpenCode Go key (`OPENCODE_GO_API_KEY`, not OpenAI) is configured for `https://opencode.ai/inference/go/v1` with model `deepseek-v4.1-flash`, `x-opencode-session` and a custom user agent. The endpoint and structured extraction were verified, and two live benchmark runs measured 93.79% and 90.08% field accuracy with 96–97% evidence support. Live output is slower (8–107 s p95) and line-item recall varies; every value still requires evidence verification and human approval. `npm run provider:check` reproduces the connectivity check.
+- The adapter falls back once to prompt-only JSON if a provider rejects JSON-schema `response_format`; the output is still schema-validated and evidence-verified.
+- Evaluation uses synthetic documents only.
+
+## 7. Encryption, secrets, retention
+
+- **In transit:** TLS is expected at the reverse proxy; the app sets security headers including CSP, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy` and `Permissions-Policy`. Set `DOC_INTEL_COOKIE_SECURE=true` behind HTTPS.
+- **At rest:** the application does not encrypt SQLite or blobs. Rely on OS/volume encryption and filesystem permissions. This is a documented gap, not a hidden one.
+- **Secrets:** environment variables only; never exposed to the browser. Provider status exposes only booleans and the model name.
+- **Retention:** configurable per organisation (30–3650 days). Only soft-deleted documents are purged automatically; active documents require an explicit admin delete first.
+- **Backups:** not implemented. Copy the SQLite database (with WAL checkpoint) and the blob directory consistently; see Operations.
+
+## 8. Residual risks
+
+1. SQLite and blob storage are single-node; a compromised host exposes all tenant data on it.
+2. Prompt-injection detection is heuristic; the real boundary is data-only model output plus human approval.
+3. The deterministic extractor can misread unusual layouts; evidence + review mitigates but does not eliminate this.
+4. OCR on degraded scans can produce plausible but wrong text; it is flagged as weak only below 60% confidence or on non-text-heavy values. Reviewers must compare with the page.
+5. In-memory rate limits reset on restart and are per process.
+6. No SSO, MFA, SCIM or fine-grained field-level permissions.
+7. Approval snapshots are hashed but not signed by an external trust anchor.
+8. Denial of service at the network layer is delegated to the hosting environment.
+9. PDFium/Tesseract are third-party parsers; keep dependencies patched.
+
+## 9. Deployment hardening checklist
+
+- [ ] Set `DOC_INTEL_COOKIE_SECURE=true` and terminate TLS.
+- [ ] Replace all seeded users and passwords; remove demo accounts.
+- [ ] Restrict filesystem permissions on `data/` to the service account.
+- [ ] Enable disk encryption and tested backups (DB + blobs).
+- [ ] Run behind a reverse proxy with request-size and rate limits.
+- [ ] Keep `DOC_INTEL_EMBEDDED_WORKER=false` and supervise `npm run worker`.
+- [ ] Decide and document whether a live model provider is permitted; if not, keep the offline provider.
+- [ ] Schedule `npm run retention` and monitor dead-letter jobs and provider failures.
+- [ ] Review CSP for your asset/CDN needs; the default is self-only.

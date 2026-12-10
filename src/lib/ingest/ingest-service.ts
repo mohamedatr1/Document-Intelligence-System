@@ -1,0 +1,311 @@
+import { config, providerStatus } from "../config";
+import { all, one, run, withTransaction } from "../db/client";
+import { errors } from "../errors";
+import { recordAudit } from "../observability/audit";
+import { log } from "../observability/logging";
+import { recordMetric } from "../observability/metrics";
+import { putBlob } from "../storage/blob-store";
+import { newId, nowIso, safeJsonParse, sha256Hex } from "../util";
+import { validateUpload, type ValidatedFile } from "./file-validation";
+import { enqueuePipelineRun } from "../pipeline/queue";
+
+export type IngestResult = {
+  documentId: string;
+  versionId: string;
+  pipelineRunId: string | null;
+  duplicate: boolean;
+  duplicateOfDocumentId: string | null;
+  status: string;
+  versionNo: number;
+  reusedIdempotencyKey: boolean;
+};
+
+export type IngestInput = {
+  orgId: string;
+  actorId: string;
+  actorType: "user" | "api_key";
+  fileName: string;
+  declaredMime: string;
+  bytes: Buffer;
+  source: "upload" | "api" | "batch";
+  newVersionOf?: string | null;
+  note?: string | null;
+  idempotencyKey?: string | null;
+  ip?: string | null;
+  /** Freeze a specific extraction provider on the run (defaults to the active provider). */
+  providerKey?: string | null;
+};
+
+function titleFromName(name: string): string {
+  const base = name.replace(/\.[a-z0-9]{1,8}$/i, "").replace(/[_]+/g, " ").trim();
+  return (base || "Untitled document").slice(0, 120);
+}
+
+function idempotentResponse(orgId: string, key: string, requestHash: string): IngestResult | null {
+  const row = one<{ response_json: string | null; request_hash: string | null }>(
+    "SELECT response_json, request_hash FROM idempotency_keys WHERE org_id = ? AND scope = 'ingest' AND key = ?",
+    orgId, key,
+  );
+  if (!row) return null;
+  if (row.request_hash && row.request_hash !== requestHash) {
+    throw errors.conflict("This idempotency key was already used with a different payload");
+  }
+  const parsed = safeJsonParse<IngestResult | null>(row.response_json, null);
+  return parsed ? { ...parsed, reusedIdempotencyKey: true } : null;
+}
+
+type IdempotencyContext = {
+  key: string;
+  requestHash: string;
+};
+
+function idempotencyContext(input: IngestInput): IdempotencyContext | null {
+  if (!input.idempotencyKey) return null;
+  const contentHash = sha256Hex(input.bytes);
+  return {
+    // Per-file derivation makes one batch header safe for several files, including retries.
+    key: `${input.idempotencyKey}:${contentHash}`,
+    requestHash: `${contentHash}:${input.bytes.length}:${input.newVersionOf ?? ""}:${input.source}`,
+  };
+}
+
+function reserveIdempotency(orgId: string, context: IdempotencyContext): void {
+  const res = run(
+    "INSERT INTO idempotency_keys (id, org_id, scope, key, request_hash, response_json, created_at) VALUES (?,?,?,?,?,?,?)",
+    newId("key"), orgId, "ingest", context.key, context.requestHash, null, nowIso(),
+  );
+  if (!res.changes) throw errors.conflict("An identical ingest request is already in progress");
+}
+
+function completeIdempotency(orgId: string, context: IdempotencyContext, result: IngestResult): void {
+  run(
+    "UPDATE idempotency_keys SET response_json=? WHERE org_id=? AND scope='ingest' AND key=?",
+    JSON.stringify(result), orgId, context.key,
+  );
+}
+
+function saveIdempotency(orgId: string, context: IdempotencyContext, result: IngestResult): IngestResult {
+  return withTransaction(() => {
+    const existing = idempotentResponse(orgId, context.key, context.requestHash);
+    if (existing) return existing;
+    reserveIdempotency(orgId, context);
+    completeIdempotency(orgId, context, result);
+    return result;
+  });
+}
+
+export async function ingestDocument(input: IngestInput): Promise<IngestResult> {
+  const idempotency = idempotencyContext(input);
+  if (idempotency) {
+    const cached = idempotentResponse(input.orgId, idempotency.key, idempotency.requestHash);
+    if (cached) return cached;
+  }
+
+  const pending = one<{ c: number }>(
+    "SELECT COUNT(*) c FROM documents WHERE org_id = ? AND status = 'processing' AND deleted_at IS NULL",
+    input.orgId,
+  )?.c ?? 0;
+  if (pending >= config.security.maxPerOrgPendingDocs) {
+    throw errors.rateLimited("Too many documents are currently processing for this organisation; retry shortly");
+  }
+
+  const file: ValidatedFile = await validateUpload({
+    bytes: input.bytes,
+    declaredMime: input.declaredMime,
+    declaredName: input.fileName,
+  });
+
+  if (input.newVersionOf) {
+    return ingestNewVersion(input, file, idempotency);
+  }
+
+  const existing = one<{ document_id: string; document_title: string; version_no: number; status: string }>(
+    `SELECT v.document_id, d.title AS document_title, v.version_no, d.status
+     FROM document_versions v JOIN documents d ON d.id = v.document_id
+     WHERE v.org_id = ? AND v.sha256 = ? AND d.deleted_at IS NULL
+     ORDER BY v.created_at DESC LIMIT 1`,
+    input.orgId, file.sha256,
+  );
+
+  if (existing) {
+    recordAudit({
+      orgId: input.orgId,
+      actor: { type: input.actorType, id: input.actorId },
+      action: "document.duplicate_detected",
+      entityType: "document",
+      entityId: existing.document_id,
+      metadata: { sha256: file.sha256, fileName: file.safeName, existingVersion: existing.version_no },
+      ip: input.ip,
+    });
+    recordMetric(input.orgId, "ingest.duplicate", 1);
+    const result: IngestResult = {
+      documentId: existing.document_id,
+      versionId: one<{ id: string }>(
+        "SELECT id FROM document_versions WHERE document_id = ? ORDER BY version_no DESC LIMIT 1",
+        existing.document_id,
+      )!.id,
+      pipelineRunId: null,
+      duplicate: true,
+      duplicateOfDocumentId: existing.document_id,
+      status: existing.status,
+      versionNo: existing.version_no,
+      reusedIdempotencyKey: false,
+    };
+    if (idempotency) return saveIdempotency(input.orgId, idempotency, result);
+    return result;
+  }
+
+  const blob = putBlob(file.bytes, file.mime, "original");
+  const documentId = newId("doc");
+  const versionId = newId("dvr");
+  const now = nowIso();
+  const title = titleFromName(file.safeName);
+
+  const result = withTransaction(() => {
+    if (idempotency) {
+      const cached = idempotentResponse(input.orgId, idempotency.key, idempotency.requestHash);
+      if (cached) return cached;
+      reserveIdempotency(input.orgId, idempotency);
+    }
+    run(
+      `INSERT INTO documents (id, org_id, title, original_filename, status, category, category_confidence, current_version_id,
+        created_by, created_at, updated_at, notes)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      documentId, input.orgId, title, file.safeName, "processing", null, null, versionId,
+      input.actorId, now, now, input.note ?? null,
+    );
+    run(
+      `INSERT INTO document_versions (id, document_id, org_id, version_no, blob_id, sha256, mime, size, page_count, source, upload_note, created_by, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      versionId, documentId, input.orgId, 1, blob.id, file.sha256, file.mime, file.size, file.pageCount,
+      input.source, input.note ?? null, input.actorId, now,
+    );
+    const queued = enqueuePipelineRun({
+      orgId: input.orgId,
+      documentId,
+      documentVersionId: versionId,
+      triggeredBy: `${input.actorType}:${input.actorId}`,
+      providerKey: input.providerKey ?? providerStatus().activeProvider,
+    });
+    const created: IngestResult = {
+      documentId,
+      versionId,
+      pipelineRunId: queued.runId,
+      duplicate: false,
+      duplicateOfDocumentId: null,
+      status: "processing",
+      versionNo: 1,
+      reusedIdempotencyKey: false,
+    };
+    if (idempotency) completeIdempotency(input.orgId, idempotency, created);
+    return created;
+  });
+
+  if (result.reusedIdempotencyKey) return result;
+
+  recordAudit({
+    orgId: input.orgId,
+    actor: { type: input.actorType, id: input.actorId },
+    action: "document.ingested",
+    entityType: "document",
+    entityId: documentId,
+    metadata: {
+      sha256: file.sha256,
+      size: file.size,
+      mime: file.mime,
+      pages: file.pageCount,
+      securityFlags: file.securityFlags,
+      warnings: file.warnings,
+      pipelineRunId: result.pipelineRunId,
+    },
+    ip: input.ip,
+  });
+  recordMetric(input.orgId, "ingest.accepted", 1, "document", { mime: file.mime, kind: file.kind });
+  log.info("ingest.accepted", { orgId: input.orgId, documentId, versionId, mime: file.mime, pages: file.pageCount, runId: result.pipelineRunId });
+
+  return result;
+}
+
+async function ingestNewVersion(input: IngestInput, file: ValidatedFile, idempotency: IdempotencyContext | null): Promise<IngestResult> {
+  const doc = one<{ id: string; title: string; org_id: string; current_version_id: string | null; status: string; deleted_at: string | null }>(
+    "SELECT id, title, org_id, current_version_id, status, deleted_at FROM documents WHERE id = ? AND org_id = ?",
+    input.newVersionOf!, input.orgId,
+  );
+  if (!doc) throw errors.notFound("Document not found in this organisation");
+  if (doc.deleted_at) throw errors.conflict("Cannot add a version to a deleted document");
+
+  const current = doc.current_version_id
+    ? one<{ sha256: string; version_no: number }>("SELECT sha256, version_no FROM document_versions WHERE id = ?", doc.current_version_id)
+    : undefined;
+  if (current && current.sha256 === file.sha256) {
+    throw errors.conflict("The uploaded file is identical to the current version; a new version was not created");
+  }
+  const maxVersion = one<{ v: number | null }>("SELECT MAX(version_no) v FROM document_versions WHERE document_id = ?", doc.id)?.v ?? 0;
+
+  // New version of an approved document requires review again; never inherit approval.
+  const blob = putBlob(file.bytes, file.mime, "original");
+  const versionId = newId("dvr");
+  const now = nowIso();
+
+  const result = withTransaction(() => {
+    if (idempotency) {
+      const cached = idempotentResponse(input.orgId, idempotency.key, idempotency.requestHash);
+      if (cached) return cached;
+      reserveIdempotency(input.orgId, idempotency);
+    }
+    run(
+      `INSERT INTO document_versions (id, document_id, org_id, version_no, blob_id, sha256, mime, size, page_count, source, upload_note, created_by, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      versionId, doc.id, input.orgId, maxVersion + 1, blob.id, file.sha256, file.mime, file.size, file.pageCount,
+      input.source, input.note ?? null, input.actorId, now,
+    );
+    run(
+      "UPDATE approvals SET revoked_at=?, revoked_by=? WHERE document_id=? AND revoked_at IS NULL",
+      now, input.actorId, doc.id,
+    );
+    run(
+      `UPDATE documents SET current_version_id = ?, status = 'processing', approved_at = NULL, approved_by = NULL, updated_at = ? WHERE id = ?`,
+      versionId, now, doc.id,
+    );
+    const queued = enqueuePipelineRun({
+      orgId: input.orgId,
+      documentId: doc.id,
+      documentVersionId: versionId,
+      triggeredBy: `${input.actorType}:${input.actorId}`,
+      providerKey: input.providerKey ?? providerStatus().activeProvider,
+    });
+    const created: IngestResult = {
+      documentId: doc.id,
+      versionId,
+      pipelineRunId: queued.runId,
+      duplicate: false,
+      duplicateOfDocumentId: null,
+      status: "processing",
+      versionNo: maxVersion + 1,
+      reusedIdempotencyKey: false,
+    };
+    if (idempotency) completeIdempotency(input.orgId, idempotency, created);
+    return created;
+  });
+
+  if (result.reusedIdempotencyKey) return result;
+
+  recordAudit({
+    orgId: input.orgId,
+    actor: { type: input.actorType, id: input.actorId },
+    action: "document.version_created",
+    entityType: "document",
+    entityId: doc.id,
+    metadata: { versionNo: result.versionNo, versionId, sha256: file.sha256, pipelineRunId: result.pipelineRunId },
+    ip: input.ip,
+  });
+  recordMetric(input.orgId, "ingest.new_version", 1);
+  return result;
+}
+
+export function listIngestionHistory(orgId: string, limit = 50) {
+  return all<{ id: string; action: string; entity_id: string; metadata_json: string | null; created_at: string }>(
+    "SELECT id, action, entity_id, metadata_json, created_at FROM audit_events WHERE org_id = ? AND action IN ('document.ingested','document.version_created','document.duplicate_detected') ORDER BY created_at DESC LIMIT ?",
+    orgId, limit,
+  );
+}

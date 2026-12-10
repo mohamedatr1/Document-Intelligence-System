@@ -1,0 +1,161 @@
+import type { PageText } from "../documents/layout";
+import { unionBoxes } from "../documents/layout";
+
+export type ClassificationCandidate = {
+  category: string;
+  score: number;
+  evidence: string[];
+  pageNo: number | null;
+};
+
+export type ClassificationResult = {
+  category: string; // one of the configured categories, or "unknown"
+  confidence: number;
+  abstained: boolean;
+  candidates: ClassificationCandidate[];
+  reasons: string[];
+};
+
+type CategoryKeyword = { term: string; weight: number };
+
+const KEYWORDS: Record<string, CategoryKeyword[]> = {
+  invoice: [
+    { term: "tax invoice", weight: 3 },
+    { term: "invoice", weight: 2 },
+    { term: "invoice no", weight: 3 },
+    { term: "invoice number", weight: 3 },
+    { term: "rechnung", weight: 2 },
+    { term: "rechnungsnummer", weight: 3 },
+    { term: "facture", weight: 2 },
+    { term: "factura", weight: 2 },
+    { term: "amount due", weight: 1 },
+    { term: "bill to", weight: 1 },
+  ],
+  receipt: [
+    { term: "receipt", weight: 3 },
+    { term: "quittung", weight: 3 },
+    { term: "kassenbon", weight: 3 },
+    { term: "thank you for your purchase", weight: 2 },
+    { term: "change due", weight: 2 },
+    { term: "cashier", weight: 2 },
+    { term: "till", weight: 1 },
+  ],
+  purchase_order: [
+    { term: "purchase order", weight: 3 },
+    { term: "po number", weight: 3 },
+    { term: "po no", weight: 2 },
+    { term: "bestellung", weight: 2 },
+    { term: "bon de commande", weight: 3 },
+    { term: "order confirmation", weight: 2 },
+    { term: "delivery date", weight: 1 },
+  ],
+  contract: [
+    { term: "agreement", weight: 3 },
+    { term: "contract", weight: 2 },
+    { term: "vertrag", weight: 2 },
+    { term: "contrat", weight: 2 },
+    { term: "governing law", weight: 3 },
+    { term: "party a", weight: 2 },
+    { term: "whereas", weight: 2 },
+    { term: "terms and conditions", weight: 1 },
+  ],
+  registration_form: [
+    { term: "registration form", weight: 3 },
+    { term: "application form", weight: 3 },
+    { term: "anmeldung", weight: 3 },
+    { term: "formulaire", weight: 2 },
+    { term: "applicant", weight: 2 },
+    { term: "date of birth", weight: 2 },
+    { term: "register", weight: 1 },
+  ],
+};
+
+export const CLASSIFIER_VERSION = "rules-v1";
+
+/**
+ * Deterministic, explainable classifier. It intentionally abstains ("unknown") when the
+ * textual signal is weak or split between categories instead of forcing a category.
+ */
+export function classifyDocument(pages: PageText[], fileNameHint?: string): ClassificationResult {
+  const scores = new Map<string, { score: number; evidence: string[]; pageNo: number | null }>();
+  const seenTerms = new Set<string>();
+
+  for (const page of pages) {
+    for (const line of page.lines) {
+      const lower = line.text.toLowerCase();
+      for (const [category, keywords] of Object.entries(KEYWORDS)) {
+        for (const kw of keywords) {
+          if (seenTerms.has(`${category}:${kw.term}`)) continue;
+          if (lower.includes(kw.term)) {
+            seenTerms.add(`${category}:${kw.term}`);
+            const entry = scores.get(category) ?? { score: 0, evidence: [], pageNo: null };
+            // Title-region hits (top 25% of page 1) carry extra weight.
+            const titleBoost = page.pageNo === 1 && line.bbox.y < 0.25 ? 1 : 0;
+            entry.score += kw.weight + titleBoost;
+            entry.evidence.push(line.text.slice(0, 160));
+            entry.pageNo = entry.pageNo ?? page.pageNo;
+            scores.set(category, entry);
+          }
+        }
+      }
+    }
+  }
+
+  let hintBoost = 0;
+  let hintCategory: string | null = null;
+  if (fileNameHint) {
+    const f = fileNameHint.toLowerCase();
+    for (const key of Object.keys(KEYWORDS)) {
+      if (f.includes(key.replace("_", " ")) || f.includes(key.replace("_", "-")) || f.includes(key)) {
+        hintCategory = key;
+        hintBoost = 1;
+        break;
+      }
+    }
+  }
+  if (hintCategory && hintBoost > 0) {
+    const entry = scores.get(hintCategory) ?? { score: 0, evidence: [], pageNo: null };
+    entry.score += hintBoost;
+    scores.set(hintCategory, entry);
+  }
+
+  const candidates = [...scores.entries()]
+    .map(([category, v]) => ({ category, score: Number((v.score / 10).toFixed(3)), rawScore: v.score, evidence: v.evidence, pageNo: v.pageNo }))
+    .sort((a, b) => b.rawScore - a.rawScore);
+
+  const top = candidates[0];
+  const second = candidates[1];
+  const reasons: string[] = [];
+
+  if (!top || top.rawScore < 3) {
+    reasons.push("Insufficient textual evidence for any category");
+    return { category: "unknown", confidence: 0, abstained: true, candidates, reasons };
+  }
+  if (second && top.rawScore - second.rawScore < 2) {
+    reasons.push(`Ambiguous signal between ${top.category} and ${second.category}`);
+    return { category: "unknown", confidence: Number(Math.min(0.45, top.rawScore / 20).toFixed(2)), abstained: true, candidates, reasons };
+  }
+  const total = candidates.reduce((sum, c) => sum + c.rawScore, 0) || 1;
+  const dominance = top.rawScore / total;
+  const confidence = Math.min(0.96, 0.35 + 0.09 * top.rawScore + 0.3 * dominance);
+  reasons.push(`Matched ${top.evidence.length} weighted keyword group(s); dominance ${(dominance * 100).toFixed(0)}%`);
+  return {
+    category: top.category,
+    confidence: Number(confidence.toFixed(3)),
+    abstained: false,
+    candidates,
+    reasons,
+  };
+}
+
+export function classificationEvidenceBoxes(pages: PageText[], result: ClassificationResult) {
+  const boxes: { pageNo: number; bbox: { x: number; y: number; w: number; h: number } }[] = [];
+  const top = result.candidates[0];
+  if (!top) return boxes;
+  for (const snippet of top.evidence.slice(0, 3)) {
+    const page = pages.find((p) => p.text.includes(snippet));
+    const line = page?.lines.find((l) => l.text === snippet);
+    if (line) boxes.push({ pageNo: page!.pageNo, bbox: line.bbox });
+  }
+  return unionBoxes(boxes.map((b) => b.bbox)) ? boxes : [];
+}
