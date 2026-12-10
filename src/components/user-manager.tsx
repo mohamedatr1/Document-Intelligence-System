@@ -10,6 +10,7 @@ type UserRow = {
   role: string;
   is_active: number;
   must_change_password: number;
+  totp_confirmed_at?: string | null;
   created_at: string;
 };
 
@@ -149,7 +150,7 @@ export function UserManager({ initialUsers, currentUserId }: { initialUsers: Use
                 <tr key={user.id}>
                   <td>
                     <span className="font-medium">{user.name}</span>
-                    <p className="text-[0.7rem] text-ink-400">{user.email}{isSelf ? " · you" : ""}{user.must_change_password ? " · password rotation pending" : ""}</p>
+                    <p className="text-[0.7rem] text-ink-400">{user.email}{isSelf ? " · you" : ""}{user.must_change_password ? " · password rotation pending" : ""}{user.totp_confirmed_at ? " · MFA on" : ""}</p>
                   </td>
                   <td>
                     <select

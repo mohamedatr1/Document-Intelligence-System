@@ -4,7 +4,7 @@ import { LoginForm } from "@/components/login-form";
 
 export default async function LoginPage() {
   const user = await getSessionUser();
-  if (user) redirect(user.mustChangePassword ? "/change-password" : "/");
+  if (user) redirect(user.mustChangePassword ? "/change-password" : user.mfaEnabled && !user.mfaVerified ? "/mfa" : "/");
 
   return (
     <div className="flex min-h-dvh items-center justify-center px-4 py-10">

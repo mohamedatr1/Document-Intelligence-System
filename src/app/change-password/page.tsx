@@ -1,9 +1,10 @@
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth/session";
+import { getPageUserAllowPending } from "@/lib/auth/page-auth";
 import { ChangePasswordForm } from "@/components/change-password-form";
 
 export default async function ChangePasswordPage() {
-  const user = await getSessionUser();
+  const user = await getPageUserAllowPending();
   if (!user) redirect("/login");
   if (!user.mustChangePassword) redirect("/");
 

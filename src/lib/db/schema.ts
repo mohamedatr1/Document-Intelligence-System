@@ -450,6 +450,35 @@ CREATE TABLE login_attempts (
 CREATE INDEX idx_login_attempts_updated ON login_attempts(updated_at);
 `,
   },
+  {
+    version: 4,
+    name: "production-completion",
+    sql: /* sql */ `
+ALTER TABLE users ADD COLUMN totp_secret_encrypted TEXT;
+ALTER TABLE users ADD COLUMN totp_confirmed_at TEXT;
+ALTER TABLE users ADD COLUMN recovery_codes_hash TEXT;
+ALTER TABLE sessions ADD COLUMN mfa_verified INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE api_keys ADD COLUMN expires_at TEXT;
+ALTER TABLE approvals ADD COLUMN signature TEXT;
+ALTER TABLE blobs ADD COLUMN encryption_version INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE rate_limits (
+  bucket_key TEXT PRIMARY KEY,
+  window_start TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_rate_limits_updated ON rate_limits(updated_at);
+CREATE TABLE audit_anchors (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  event_id TEXT NOT NULL,
+  prev_hash TEXT NOT NULL,
+  event_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_audit_anchors_org ON audit_anchors(org_id, created_at);
+`,
+  },
 ];
 
 export function migrate(db_: DatabaseSync): { applied: number[]; current: number } {

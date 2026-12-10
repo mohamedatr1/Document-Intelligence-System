@@ -445,8 +445,8 @@ export function orgSettings(orgId: string): Record<string, unknown> {
 }
 
 export function listApiKeys(orgId: string) {
-  return all<{ id: string; name: string; prefix: string; scopes: string | null; created_at: string; last_used_at: string | null; revoked_at: string | null }>(
-    "SELECT id, name, prefix, scopes, created_at, last_used_at, revoked_at FROM api_keys WHERE org_id = ? ORDER BY created_at DESC",
+  return all<{ id: string; name: string; prefix: string; scopes: string | null; expires_at: string | null; created_at: string; last_used_at: string | null; revoked_at: string | null }>(
+    "SELECT id, name, prefix, scopes, expires_at, created_at, last_used_at, revoked_at FROM api_keys WHERE org_id = ? ORDER BY created_at DESC",
     orgId,
   );
 }

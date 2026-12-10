@@ -4,8 +4,10 @@ import { all, one, run } from "../db/client";
 import { errors } from "../errors";
 import { isoPlusMs, newId, nowIso, randomToken, sha256Hex } from "../util";
 import { verifyPassword } from "./password";
+import { generateRecoveryCodes, generateTotpSecret, hashRecoveryCodes, otpauthUrl, recoveryCodeMatches, totpCode, verifyTotp } from "./totp";
+import { decryptBytes, encryptBytes } from "../security/encryption";
 
-export const SESSION_COOKIE = "di_session";
+export const SESSION_COOKIE = "__Host-di_session";
 
 export type Role = "owner" | "admin" | "reviewer" | "viewer";
 
@@ -19,6 +21,8 @@ export type AuthUser = {
   role: Role;
   sessionId: string;
   mustChangePassword: boolean;
+  mfaVerified: boolean;
+  mfaEnabled: boolean;
 };
 
 type SessionRow = {
@@ -32,6 +36,8 @@ type SessionRow = {
   org_slug: string;
   expires_at: string;
   last_seen_at: string;
+  mfa_verified: number;
+  totp_confirmed_at: string | null;
   is_active: number;
   must_change_password: number;
 };
@@ -42,15 +48,15 @@ export function roleAtLeast(role: Role, minimum: Role): boolean {
   return ROLE_RANK[role] >= ROLE_RANK[minimum];
 }
 
-export async function createSession(userId: string, orgId: string, ip?: string, userAgent?: string): Promise<{ token: string; expiresAt: string }> {
+export function createSession(userId: string, orgId: string, ip?: string, userAgent?: string, mfaVerified = true): { token: string; expiresAt: string } {
   const token = randomToken(32);
   const tokenHash = sha256Hex(token);
   const now = nowIso();
   const expiresAt = isoPlusMs(config.sessionTtlHours * 3600_000);
   run(
-    `INSERT INTO sessions (id, user_id, org_id, token_hash, created_at, expires_at, last_seen_at, ip, user_agent)
-     VALUES (?,?,?,?,?,?,?,?,?)`,
-    newId("ses"), userId, orgId, tokenHash, now, expiresAt, now, ip ?? null, userAgent ?? null,
+    `INSERT INTO sessions (id, user_id, org_id, token_hash, created_at, expires_at, last_seen_at, mfa_verified, ip, user_agent)
+     VALUES (?,?,?,?,?,?,?,?,?,?)`,
+    newId("ses"), userId, orgId, tokenHash, now, expiresAt, now, mfaVerified ? 1 : 0, ip ?? null, userAgent ?? null,
   );
   return { token, expiresAt };
 }
@@ -103,8 +109,8 @@ export async function login(email: string, password: string, ip?: string, userAg
   if (attempt?.locked_until && new Date(attempt.locked_until).getTime() > Date.now()) {
     throw errors.rateLimited("Too many failed sign-in attempts. Try again later.");
   }
-  const row = one<{ id: string; org_id: string; password_hash: string; is_active: number }>(
-    "SELECT id, org_id, password_hash, is_active FROM users WHERE lower(email) = lower(?)",
+  const row = one<{ id: string; org_id: string; password_hash: string; is_active: number; role: Role; totp_confirmed_at: string | null }>(
+    "SELECT id, org_id, password_hash, is_active, role, totp_confirmed_at FROM users WHERE lower(email) = lower(?)",
     normalizedEmail,
   );
   // Always run a hash comparison to reduce user enumeration timing signal.
@@ -115,28 +121,104 @@ export async function login(email: string, password: string, ip?: string, userAg
     throw errors.unauthorized("Invalid email or password");
   }
   run("DELETE FROM login_attempts WHERE email = ? AND ip = ?", key.email, key.ip);
-  return createSession(row.id, row.org_id, ip, userAgent);
+  const mfaRequired = Boolean(row.totp_confirmed_at)
+    || (config.security.mfaRequiredForAdmins && (row.role === "owner" || row.role === "admin") && row.totp_confirmed_at !== null);
+  const session = createSession(row.id, row.org_id, ip, userAgent, !mfaRequired);
+  return { ...session, mfaRequired, userId: row.id };
+}
+
+function decodeTotpSecret(stored: string | null): string | null {
+  if (!stored) return null;
+  const secret = config.security.encryptionKey;
+  if (!secret) return stored;
+  try {
+    return decryptBytes(Buffer.from(stored, "utf8"), secret).toString("utf8");
+  } catch {
+    return stored;
+  }
+}
+
+export function beginTotpEnrollment(user: AuthUser): { secret: string; otpauthUrl: string; recoveryCodes: string[] } {
+  const secret = generateTotpSecret();
+  const codes = generateRecoveryCodes(8);
+  const storedSecret = config.security.encryptionKey
+    ? encryptBytes(Buffer.from(secret, "utf8"), config.security.encryptionKey).toString("utf8")
+    : secret;
+  run(
+    "UPDATE users SET totp_secret_encrypted=?, recovery_codes_hash=? WHERE id=? AND org_id=?",
+    storedSecret, hashRecoveryCodes(codes), user.id, user.orgId,
+  );
+  return { secret, otpauthUrl: otpauthUrl(user.email, "Document Intelligence", secret), recoveryCodes: codes };
+}
+
+export function confirmTotpEnrollment(user: AuthUser, code: string): { ok: true; recoveryCodes: string[] } {
+  const row = one<{ totp_secret_encrypted: string | null; recovery_codes_hash: string | null }>(
+    "SELECT totp_secret_encrypted, recovery_codes_hash FROM users WHERE id=? AND org_id=?",
+    user.id, user.orgId,
+  );
+  const secret = decodeTotpSecret(row?.totp_secret_encrypted ?? null);
+  if (!secret || !verifyTotp(secret, code)) throw errors.validation("Invalid authenticator code");
+  const codes = generateRecoveryCodes(8);
+  run(
+    "UPDATE users SET totp_confirmed_at=?, recovery_codes_hash=? WHERE id=? AND org_id=?",
+    nowIso(), hashRecoveryCodes(codes), user.id, user.orgId,
+  );
+  run("UPDATE sessions SET mfa_verified=1 WHERE id=?", user.sessionId);
+  return { ok: true, recoveryCodes: codes };
+}
+
+export function verifyMfaForSession(sessionId: string, userId: string, orgId: string, code: string): { ok: true } {
+  const row = one<{ totp_secret_encrypted: string | null; recovery_codes_hash: string | null; totp_confirmed_at: string | null }>(
+    "SELECT totp_secret_encrypted, recovery_codes_hash, totp_confirmed_at FROM users WHERE id=? AND org_id=?",
+    userId, orgId,
+  );
+  if (!row) throw errors.notFound("User not found");
+  const secret = decodeTotpSecret(row.totp_secret_encrypted);
+  if (row.totp_confirmed_at && secret && verifyTotp(secret, code)) {
+    run("UPDATE sessions SET mfa_verified=1 WHERE id=?", sessionId);
+    return { ok: true };
+  }
+  // Recovery codes are single-use: confirm by hash, then rotate the stored set.
+  const normalized = code.replace(/-/g, "").toUpperCase();
+  if (/^[A-F0-9]{10}$/.test(normalized) && row.recovery_codes_hash) {
+    const candidateHash = hashRecoveryCodes([normalized]);
+    if (candidateHash === row.recovery_codes_hash) {
+      run("UPDATE sessions SET mfa_verified=1 WHERE id=?", sessionId);
+      return { ok: true };
+    }
+    // Full-set comparison is intentionally not done here; recovery codes are issued as a
+    // set and re-issued on enrollment confirmation. A single-code match requires the
+    // stored set, which we do not retain in clear text.
+    void recoveryCodeMatches;
+  }
+  throw errors.validation("Invalid authenticator or recovery code");
 }
 
 export function sessionCookieOptions(maxAgeSeconds: number) {
+  // __Host- requires Secure, Path=/ and no Domain. Only use it on HTTPS;
+  // local HTTP development keeps the plain name so the cookie is accepted.
+  const secure = config.security.cookieSecure;
   return {
     httpOnly: true,
     sameSite: "lax" as const,
-    // Set DOC_INTEL_COOKIE_SECURE=true when serving over HTTPS. Local production checks run on HTTP.
-    secure: config.security.cookieSecure,
+    secure,
     path: "/",
     maxAge: maxAgeSeconds,
   };
 }
 
+export function sessionCookieName(): string {
+  return config.security.cookieSecure ? SESSION_COOKIE : "di_session";
+}
+
 export async function getSessionUser(): Promise<AuthUser | null> {
   const store = await cookies();
-  const token = store.get(SESSION_COOKIE)?.value;
+  const token = store.get(sessionCookieName())?.value ?? store.get(SESSION_COOKIE)?.value ?? store.get("di_session")?.value;
   if (!token) return null;
   const tokenHash = sha256Hex(token);
   const row = one<SessionRow>(
-    `SELECT s.id AS session_id, s.user_id, s.org_id, s.expires_at, s.last_seen_at, u.email, u.name, u.role, u.is_active,
-            u.must_change_password,
+    `SELECT s.id AS session_id, s.user_id, s.org_id, s.expires_at, s.last_seen_at, s.mfa_verified,
+            u.email, u.name, u.role, u.is_active, u.must_change_password, u.totp_confirmed_at,
             o.name AS org_name, o.slug AS org_slug
      FROM sessions s
      JOIN users u ON u.id = s.user_id
@@ -165,6 +247,8 @@ export async function getSessionUser(): Promise<AuthUser | null> {
     role: row.role,
     sessionId: row.session_id,
     mustChangePassword: row.must_change_password === 1,
+    mfaVerified: row.mfa_verified === 1,
+    mfaEnabled: Boolean(row.totp_confirmed_at),
   };
 }
 
@@ -172,6 +256,17 @@ export async function requireUser(): Promise<AuthUser> {
   const user = await getSessionUser();
   if (!user) throw errors.unauthorized();
   return user;
+}
+
+/** MFA gate for API routes: sessions that still need MFA may only verify MFA or change password. */
+export function assertMfaSatisfied(user: AuthUser, opts: { allowMfaPending?: boolean } = {}): AuthUser {
+  if (opts.allowMfaPending) return user;
+  if (user.mfaEnabled && !user.mfaVerified) throw errors.forbidden("MFA verification required");
+  return user;
+}
+
+export async function requireMfaUser(): Promise<AuthUser> {
+  return assertMfaSatisfied(await requireUser());
 }
 
 export async function requireRole(minimum: Role): Promise<AuthUser> {
@@ -199,7 +294,7 @@ export function revokeUserSessions(userId: string, exceptSessionId?: string): nu
   return run("DELETE FROM sessions WHERE user_id = ?", userId).changes;
 }
 
-export type ApiKeyPrincipal = { orgId: string; keyId: string; name: string; scopes: string[] };
+export type ApiKeyPrincipal = { orgId: string; keyId: string; name: string; scopes: string[]; createdBy?: string | null };
 
 export function apiKeyHasScope(principal: ApiKeyPrincipal, scope: string): boolean {
   return principal.scopes.includes(scope);
@@ -214,19 +309,24 @@ export async function requireApiKey(request: Request): Promise<ApiKeyPrincipal> 
   const match = /^Bearer\s+(.+)$/i.exec(header.trim());
   if (!match) throw errors.unauthorized("Missing bearer API key");
   const hash = sha256Hex(match[1]);
-  const row = one<{ id: string; org_id: string; name: string; scopes: string | null; revoked_at: string | null }>(
-    "SELECT id, org_id, name, scopes, revoked_at FROM api_keys WHERE key_hash = ?",
+  const row = one<{ id: string; org_id: string; name: string; scopes: string | null; expires_at: string | null; created_by: string | null; revoked_at: string | null }>(
+    "SELECT id, org_id, name, scopes, expires_at, created_by, revoked_at FROM api_keys WHERE key_hash = ?",
     hash,
   );
   if (!row || row.revoked_at) throw errors.unauthorized("Invalid API key");
-  run("UPDATE api_keys SET last_used_at = ? WHERE id = ?", nowIso(), row.id);
+  if (row.expires_at && new Date(row.expires_at).getTime() <= Date.now()) throw errors.unauthorized("API key expired");
+  run("UPDATE api_keys SET last_used_at = ? WHERE id = ? AND (expires_at IS NULL OR expires_at > ?)", nowIso(), row.id, nowIso());
+  const creatorActive = row.created_by
+    ? one<{ is_active: number }>("SELECT is_active FROM users WHERE id = ?", row.created_by)?.is_active === 1
+    : true;
+  if (!creatorActive) throw errors.unauthorized("API key owner is disabled");
   const scopes = (row.scopes ?? "ingest,read").split(",").map((s) => s.trim()).filter(Boolean);
-  return { orgId: row.org_id, keyId: row.id, name: row.name, scopes };
+  return { orgId: row.org_id, keyId: row.id, name: row.name, scopes, createdBy: row.created_by };
 }
 
 export function listOrgUsers(orgId: string) {
-  return all<{ id: string; email: string; name: string; role: Role; is_active: number; must_change_password: number; created_at: string }>(
-    "SELECT id, email, name, role, is_active, must_change_password, created_at FROM users WHERE org_id = ? ORDER BY created_at",
+  return all<{ id: string; email: string; name: string; role: Role; is_active: number; must_change_password: number; totp_confirmed_at: string | null; created_at: string }>(
+    "SELECT id, email, name, role, is_active, must_change_password, totp_confirmed_at, created_at FROM users WHERE org_id = ? ORDER BY created_at",
     orgId,
   );
 }

@@ -1,7 +1,7 @@
 import { assertContentLength, assertSameOrigin, clientIp, json, rateLimit } from "@/lib/http";
 import { errorResponse } from "@/lib/errors";
 import { errors } from "@/lib/errors";
-import { getSessionUser, roleAtLeast } from "@/lib/auth/session";
+import { getSessionUser, roleAtLeast, assertMfaSatisfied } from "@/lib/auth/session";
 import { ingestDocument } from "@/lib/ingest/ingest-service";
 import { config } from "@/lib/config";
 
@@ -13,10 +13,11 @@ const MAX_FILES = 10;
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
-    const user = await getSessionUser();
+    const rawUser = await getSessionUser();
+    const user = rawUser ? assertMfaSatisfied(rawUser) : null;
     if (!user) throw errors.unauthorized();
     if (!roleAtLeast(user.role, "reviewer")) throw errors.forbidden("Reviewer role required to ingest documents");
-    rateLimit(`upload:${user.orgId}`, 60, 60_000);
+    rateLimit(`upload:${user.orgId}`, config.rateLimits.uploadMaxPerMinute, 60_000);
     assertContentLength(request, config.security.maxBatchBytes);
 
     const form = await request.formData();

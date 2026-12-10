@@ -2,12 +2,13 @@
 
 import { useState } from "react";
 
-type KeyRow = { id: string; name: string; prefix: string; scopes?: string | null; created_at: string; last_used_at: string | null; revoked_at: string | null };
+type KeyRow = { id: string; name: string; prefix: string; scopes?: string | null; expires_at?: string | null; created_at: string; last_used_at: string | null; revoked_at: string | null };
 
 export function ApiKeyManager({ initialKeys }: { initialKeys: KeyRow[] }) {
   const [keys, setKeys] = useState(initialKeys);
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState<string[]>(["ingest", "read"]);
+  const [expiresInDays, setExpiresInDays] = useState<string>("");
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -22,7 +23,7 @@ export function ApiKeyManager({ initialKeys }: { initialKeys: KeyRow[] }) {
       const res = await fetch("/api/settings/api-keys", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name, scopes }),
+        body: JSON.stringify({ name, scopes, expiresInDays: expiresInDays ? Number(expiresInDays) : undefined }),
       });
       const data = (await res.json().catch(() => null)) as { id?: string; token?: string; name?: string; prefix?: string; scopes?: string[]; error?: { message?: string } } | null;
       if (!res.ok || !data?.id) {
@@ -30,7 +31,7 @@ export function ApiKeyManager({ initialKeys }: { initialKeys: KeyRow[] }) {
         return;
       }
       setToken(data.token ?? null);
-      setKeys((prev) => [{ id: data.id!, name: data.name ?? name, prefix: data.prefix ?? "", scopes: (data.scopes ?? scopes).join(","), created_at: new Date().toISOString(), last_used_at: null, revoked_at: null }, ...prev]);
+      setKeys((prev) => [{ id: data.id!, name: data.name ?? name, prefix: data.prefix ?? "", scopes: (data.scopes ?? scopes).join(","), expires_at: (data as { expiresAt?: string | null }).expiresAt ?? null, created_at: new Date().toISOString(), last_used_at: null, revoked_at: null }, ...prev]);
       setName("");
     } catch {
       setError("Network error while creating API key");
@@ -82,6 +83,10 @@ export function ApiKeyManager({ initialKeys }: { initialKeys: KeyRow[] }) {
             ))}
           </div>
         </fieldset>
+        <label className="w-36">
+          <span className="label">Expires in (days)</span>
+          <input className="input" type="number" min={1} max={3650} value={expiresInDays} onChange={(e) => setExpiresInDays(e.target.value)} placeholder="Never" />
+        </label>
         <button className="btn btn-primary" type="submit" disabled={busy || name.trim().length < 3 || scopes.length === 0}>{busy ? "Creating…" : "Create API key"}</button>
       </form>
       {error ? <p role="alert" className="mt-2 text-[0.76rem] text-danger">{error}</p> : null}
@@ -97,13 +102,14 @@ export function ApiKeyManager({ initialKeys }: { initialKeys: KeyRow[] }) {
 
       <div className="mt-3 overflow-x-auto">
         <table className="table">
-          <thead><tr><th>Name</th><th>Prefix</th><th>Scopes</th><th>Created</th><th>Last used</th><th>State</th><th /></tr></thead>
+          <thead><tr><th>Name</th><th>Prefix</th><th>Scopes</th><th>Expires</th><th>Created</th><th>Last used</th><th>State</th><th /></tr></thead>
           <tbody>
-            {keys.length === 0 ? <tr><td colSpan={7} className="p-4 text-center text-ink-500">No API keys.</td></tr> : keys.map((k) => (
+            {keys.length === 0 ? <tr><td colSpan={8} className="p-4 text-center text-ink-500">No API keys.</td></tr> : keys.map((k) => (
               <tr key={k.id}>
                 <td>{k.name}</td>
                 <td className="mono">{k.prefix}…</td>
                 <td className="mono">{(k.scopes ?? "ingest,read").split(",").filter(Boolean).join(" ")}</td>
+                <td>{k.expires_at ? new Date(k.expires_at).toLocaleDateString("en-GB") : "never"}</td>
                 <td>{new Date(k.created_at).toLocaleDateString("en-GB")}</td>
                 <td>{k.last_used_at ? new Date(k.last_used_at).toLocaleString("en-GB") : "never"}</td>
                 <td>{k.revoked_at ? <span className="chip chip-neutral">revoked</span> : <span className="chip chip-green">active</span>}</td>

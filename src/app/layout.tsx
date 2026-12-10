@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { getCspNonce } from "@/lib/csp";
 
 export const metadata: Metadata = {
   title: "Document Intelligence — processing, extraction & verification",
@@ -9,9 +10,10 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const nonce = await getCspNonce();
   return (
-    <html lang="en">
+    <html lang="en" {...(nonce ? { "data-csp-nonce-present": "true" } : {})}>
       <body>{children}</body>
     </html>
   );

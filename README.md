@@ -12,7 +12,7 @@ Built as a single deployable Next.js application with a durable SQLite-backed jo
 - **Deduplicate** identical content by SHA-256; explicit new versions are preserved with full history.
 - **Classify** into invoice, receipt, purchase order, contract, registration form or `unknown`. The classifier abstains when evidence is weak or split.
 - **Read** documents with a positioned text layer (PDF.js) and rasterise pages with PDFium. Pages without a text layer are OCR'd locally with Tesseract (WASM). The source of every page's text is recorded.
-- **Extract** with a deterministic rule engine (default, offline) or an OpenAI-compatible structured-output adapter. Output is constrained by strict Zod schemas.
+- **Extract** with a deterministic rule engine (offline, used by tests) or the OpenAI-compatible adapter; the workspace `.env` activates OpenCode Go. Output is constrained by strict Zod schemas.
 - **Trace** every field to a page, a verified quote and a bounding box. A quote that cannot be found is reported as unsupported, never as verified.
 - **Validate** with rules independent of extraction: required fields, totals reconciliation, line math, date order, duplicates, evidence support, OCR quality and prompt-injection indicators.
 - **Review** in a purpose-built workspace: page viewer with evidence highlights, field-level approve/correct/reject, ordered review workflow, document approval gate and immutable approval snapshots.
@@ -92,70 +92,6 @@ Production defaults: secure cookies (HTTPS required), HSTS, 30-minute idle sessi
 
 The database remains SQLite on local disk. For a multi-instance deployment, migrate to Postgres + object storage first (`docs/OPERATIONS.md` has the path). Back up with `npm run backup` before upgrades.
 
-## Configuration
-
-See `.env.example`. Important variables:
-
-- `DOC_INTEL_DATA_DIR` (default `data`) — SQLite database, content-addressed blobs, page images.
-- `DOC_INTEL_EMBEDDED_WORKER` (default `true`) — set `false` and run `npm run worker` for process separation.
-- `DOC_INTEL_EXTRACTION_PROVIDER` (`heuristic` | `opencode-go` | `openai`).
-- `OPENCODE_GO_API_KEY`, `OPENCODE_GO_BASE_URL`, `OPENCODE_GO_MODEL` — dedicated OpenCode Go credentials, separate from OpenAI.
-- `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL` — optional separate OpenAI-compatible provider.
-- `DOC_INTEL_COOKIE_SECURE=true` when serving over HTTPS.
-- `DOC_INTEL_OCR_LANGS` (default `eng`) — additional Tesseract traineddata must be placed in `data/tessdata`.
-
-### OpenCode Go (live provider)
-
-`.env` contains a dedicated OpenCode Go block (no OpenAI variables are used for it):
-
-```
-OPENCODE_GO_BASE_URL=https://opencode.ai/inference/go/v1
-OPENCODE_GO_API_KEY=oc_…
-OPENCODE_GO_MODEL=deepseek-v4.1-flash
-OPENCODE_GO_SESSION_HEADER=x-opencode-session
-OPENCODE_GO_USER_AGENT=document-intelligence-system/1.0
-```
-
-The adapter sends a stable `x-opencode-session` per pipeline run and identifies itself with a custom user agent. `npm run provider:check` verifies the endpoint, model availability and a real structured extraction call; it now passes (35 models, structured call HTTP 200).
-
-The live provider was evaluated over the full 17-case benchmark: **93.8% / 90.1% field accuracy across two runs**, 100% precision, 96–97% evidence support, 15–107 s p95 latency (see `docs/EVALUATION.md`). The workspace `.env` activates `opencode-go`; automated tests and browser E2E use the deterministic provider for reproducibility. Switch providers with one variable:
-
-```bash
-# .env
-DOC_INTEL_EXTRACTION_PROVIDER=heuristic   # deterministic, offline, fastest
-# or
-DOC_INTEL_EXTRACTION_PROVIDER=opencode-go
-```
-
-> Note: OpenCode Go is documented for OpenCode and coding-agent traffic. Using it for document extraction may fall outside its intended use; assess the provider terms or use a general-purpose OpenAI-compatible endpoint instead.
-
-## Deployment
-
-Single-host production (recommended for this codebase today):
-
-```bash
-cp .env.example .env   # then set real secrets
-npm ci
-npm run build
-BOOTSTRAP_OWNER_EMAIL=owner@example.com \
-BOOTSTRAP_OWNER_PASSWORD='...' \
-npm run bootstrap:admin
-DOC_INTEL_EMBEDDED_WORKER=false npm start
-DOC_INTEL_EMBEDDED_WORKER=false npm run worker
-```
-
-Container deployment (app + standalone worker, shared volume):
-
-```bash
-OPENCODE_GO_API_KEY=... docker compose up -d --build
-docker compose exec app npm run bootstrap:admin   # with BOOTSTRAP_OWNER_* set
-curl http://localhost:3000/api/health/live
-```
-
-Production defaults: secure cookies (HTTPS required), HSTS, 30-minute idle session timeout, durable login lockout (8 failures / 15 min), scoped API keys (`ingest`, `read`, `review`), CSV formula neutralisation, generic 500 errors with a correlation id, and an unauthenticated `/api/health/live` probe.
-
-The database remains SQLite on local disk. For a multi-instance deployment, migrate to Postgres + object storage first (`docs/OPERATIONS.md` has the path). Back up with `npm run backup` before upgrades.
-
 ## Verification in one minute
 
 ```bash
@@ -187,9 +123,9 @@ Current results (actual executed runs, synthetic dataset, offline provider): fie
 - The default extractor is a deterministic rule engine tuned to common business layouts, not a general-purpose model. Its measured accuracy applies to this synthetic dataset only.
 - OCR ships with English language data. German/French/Spanish label lexicons work for digital text; OCR in those languages requires adding traineddata.
 - The live model adapter is implemented, schema-constrained and was executed against OpenCode Go with a dedicated `OPENCODE_GO_API_KEY`: two full benchmark runs measured **93.79% and 90.08%** field accuracy, 96–97% evidence support and 8–107 s p95. Line-item recall is inconsistent, so the deterministic extractor remains the safer choice for offline work and is used by tests; this workspace `.env` nonetheless activates OpenCode Go.
-- Data is not encrypted at rest by the application; rely on OS/disk encryption and filesystem permissions.
-- Approvals are hash-snapshotted, not cryptographically signed by an external trust anchor.
-- No SSO/SCIM, email delivery or external object storage adapter yet.
+- Blobs are AES-256-GCM encrypted at rest when `DOC_INTEL_ENCRYPTION_KEY` is set (`npm run encrypt:blobs` migrates legacy blobs); the SQLite file itself is protected by volume encryption and filesystem permissions. Back up the key separately — losing it makes encrypted blobs unrecoverable.
+- Approvals are HMAC-signed when `DOC_INTEL_APPROVAL_SIGNING_KEY` is set (in addition to the snapshot hash); an external trust anchor / PKI remains out of scope.
+- No SSO/SCIM, email delivery or external object storage adapter yet. TOTP MFA with recovery codes is built in (`/settings/mfa`); enforce it for admins with `DOC_INTEL_REQUIRE_MFA_FOR_ADMINS=true`.
 
 ## Licence and synthetic data
 

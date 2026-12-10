@@ -66,7 +66,7 @@ export default async function SettingsPage() {
               <p className="text-[0.76rem] text-ink-500">For server-to-server ingestion and status retrieval. Keys act with reviewer-level ingestion rights inside this organisation only.</p>
             </div>
           </div>
-          {isAdmin ? <ApiKeyManager initialKeys={keys.map((k) => ({ id: k.id, name: k.name, prefix: k.prefix, scopes: k.scopes, created_at: k.created_at, last_used_at: k.last_used_at, revoked_at: k.revoked_at }))} /> : <p className="text-[0.8rem] text-ink-500">Admin role required to manage API keys.</p>}
+          {isAdmin ? <ApiKeyManager initialKeys={keys.map((k) => ({ id: k.id, name: k.name, prefix: k.prefix, scopes: k.scopes, expires_at: k.expires_at, created_at: k.created_at, last_used_at: k.last_used_at, revoked_at: k.revoked_at }))} /> : <p className="text-[0.8rem] text-ink-500">Admin role required to manage API keys.</p>}
         </Card>
 
         <Card>
@@ -136,6 +136,10 @@ export default async function SettingsPage() {
 
         <Card className="lg:col-span-2">
           <h2 className="section-title mb-2">Security posture</h2>
+          <p className="mb-3 text-[0.8rem] text-ink-600">
+            Two-step verification: <a className="font-semibold text-accent hover:underline" href="/settings/mfa">set up or rotate your authenticator</a>
+            {user.mfaEnabled ? " (enabled)" : " (not enabled)"}. Require MFA for admins with <span className="mono">DOC_INTEL_REQUIRE_MFA_FOR_ADMINS=true</span>.
+          </p>
           <div className="grid gap-3 text-[0.78rem] leading-relaxed text-ink-600 md:grid-cols-2">
             <ul className="space-y-1">
               <li>• Session cookies are HttpOnly + SameSite=Lax; passwords use scrypt with per-user salts.</li>

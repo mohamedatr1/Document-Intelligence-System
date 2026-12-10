@@ -1,0 +1,101 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+
+export function MfaForm({ mode }: { mode: "verify" | "setup" }) {
+  const router = useRouter();
+  const [code, setCode] = useState("");
+  const [secret, setSecret] = useState<string | null>(null);
+  const [otpauthUrl, setOtpauthUrl] = useState<string | null>(null);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function act(action: string, payload: Record<string, unknown>) {
+    setBusy(true);
+    setError(null);
+    try {
+      const endpoint = action === "enroll" || action === "confirm" ? "/api/auth/mfa/enroll" : "/api/auth/mfa/verify";
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(action === "verify" ? payload : { action, ...payload }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        secret?: string; otpauthUrl?: string; recoveryCodes?: string[]; error?: { message?: string };
+      } | null;
+      if (!res.ok) {
+        setError(data?.error?.message ?? "MFA action failed");
+        return null;
+      }
+      return data;
+    } catch {
+      setError("Network error while verifying MFA. Please retry.");
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function enroll() {
+    const data = await act("enroll", {});
+    if (!data) return;
+    setSecret(data.secret ?? null);
+    setOtpauthUrl(data.otpauthUrl ?? null);
+    setRecoveryCodes(data.recoveryCodes ?? []);
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    const action = secret ? "confirm" : "verify";
+    const data = await act(action, { code });
+    if (!data) return;
+    if (data.recoveryCodes?.length) setRecoveryCodes(data.recoveryCodes);
+    if (action === "verify") {
+      router.push("/");
+      router.refresh();
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      {mode === "setup" || secret ? (
+        <div className="space-y-2">
+          {otpauthUrl ? <p className="text-[0.8rem] text-ink-600">Add this secret to your authenticator app, or open it with a compatible app:</p> : null}
+          {secret ? <code className="mono block break-all rounded bg-ink-50 px-2 py-1 text-[0.75rem]">{secret}</code> : null}
+          {otpauthUrl ? <code className="mono block break-all rounded bg-ink-50 px-2 py-1 text-[0.65rem]">{otpauthUrl}</code> : null}
+          <button type="button" className="btn" onClick={enroll} disabled={busy}>{secret ? "Regenerate secret" : "Start enrollment"}</button>
+        </div>
+      ) : null}
+
+      {recoveryCodes.length ? (
+        <div className="rounded-md border border-[#eed7ac] bg-warn-soft p-3">
+          <p className="text-[0.78rem] font-semibold text-warn">Save these recovery codes now. Each can be used once if you lose your authenticator.</p>
+          <ul className="mono mt-1 grid grid-cols-2 gap-1 text-[0.75rem]">
+            {recoveryCodes.map((code) => <li key={code}>{code}</li>)}
+          </ul>
+        </div>
+      ) : null}
+
+      <div>
+        <label className="label" htmlFor="mfa-code">Authenticator or recovery code</label>
+        <input
+          id="mfa-code"
+          className="input"
+          inputMode="text"
+          autoComplete="one-time-code"
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          required
+          disabled={mode === "setup" && !secret}
+          placeholder="123456 or XXXX-XXXXXX"
+        />
+      </div>
+      {error ? <p role="alert" className="rounded-md border border-[#efc6c1] bg-danger-soft px-3 py-2 text-[0.8rem] text-danger">{error}</p> : null}
+      <button className="btn btn-primary w-full" type="submit" disabled={busy || (mode === "setup" && !secret)}>
+        {busy ? "Verifying…" : secret ? "Confirm authenticator" : "Verify and continue"}
+      </button>
+    </form>
+  );
+}

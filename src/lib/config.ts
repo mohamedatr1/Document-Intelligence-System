@@ -74,6 +74,11 @@ export const config = {
     heartbeatMs: Number(env("DOC_INTEL_WORKER_HEARTBEAT_MS", "10000")),
     maxAttempts: Number(env("DOC_INTEL_WORKER_MAX_ATTEMPTS", "3")),
   },
+  rateLimits: {
+    loginWindowMs: 15 * 60_000,
+    loginMaxAttempts: 20,
+    uploadMaxPerMinute: 60,
+  },
   extraction: {
     provider: env("DOC_INTEL_EXTRACTION_PROVIDER", "heuristic"),
     opencodeGo: opencodeGoConfig,
@@ -82,6 +87,9 @@ export const config = {
   security: {
     allowedMime: ["application/pdf", "image/png", "image/jpeg"],
     maxPerOrgPendingDocs: 500,
+    encryptionKey: env("DOC_INTEL_ENCRYPTION_KEY", ""),
+    approvalSigningKey: env("DOC_INTEL_APPROVAL_SIGNING_KEY", ""),
+    mfaRequiredForAdmins: env("DOC_INTEL_REQUIRE_MFA_FOR_ADMINS", "false") === "true",
     // Secure by default in production; explicitly false only for local HTTP development.
     cookieSecure: process.env.DOC_INTEL_COOKIE_SECURE === undefined
       ? process.env.NODE_ENV === "production"

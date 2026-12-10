@@ -68,11 +68,11 @@ Boundaries: browser ↔ Next.js; Next.js ↔ SQLite/filesystem; worker ↔ provi
 
 ## 7. Encryption, secrets, retention
 
-- **In transit:** TLS is expected at the reverse proxy; the app sets security headers including CSP, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy` and `Permissions-Policy`. Set `DOC_INTEL_COOKIE_SECURE=true` behind HTTPS.
-- **At rest:** the application does not encrypt SQLite or blobs. Rely on OS/volume encryption and filesystem permissions. This is a documented gap, not a hidden one.
+- **In transit:** TLS is expected at the reverse proxy; the app sets security headers including nonce-based CSP, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy` and HSTS (production). Set `DOC_INTEL_COOKIE_SECURE=true` behind HTTPS; the `__Host-` cookie prefix is used over HTTPS.
+- **At rest:** documents and page images are AES-256-GCM encrypted at rest when `DOC_INTEL_ENCRYPTION_KEY` is set (`npm run encrypt:blobs` migrates legacy blobs; plaintext remains readable until the key is configured). The SQLite database itself is not encrypted by the app — rely on volume encryption and filesystem permissions, and protect the encryption/signing keys (losing the encryption key makes blobs unrecoverable).
 - **Secrets:** environment variables only; never exposed to the browser. Provider status exposes only booleans and the model name.
 - **Retention:** configurable per organisation (30–3650 days). Only soft-deleted documents are purged automatically; active documents require an explicit admin delete first.
-- **Backups:** not implemented. Copy the SQLite database (with WAL checkpoint) and the blob directory consistently; see Operations.
+- **Backups:** `npm run backup` writes a consistent SQLite backup (VACUUM INTO fallback) plus a blob copy and manifest; `npm run backup:verify -- backups/<timestamp>` checks integrity, schema version and blob counts. Verified on this workspace (integrity `ok`, 30 tables, 215 blobs).
 
 ## 8. Residual risks
 
@@ -80,20 +80,21 @@ Boundaries: browser ↔ Next.js; Next.js ↔ SQLite/filesystem; worker ↔ provi
 2. Prompt-injection detection is heuristic; the real boundary is data-only model output plus human approval.
 3. The deterministic extractor can misread unusual layouts; evidence + review mitigates but does not eliminate this.
 4. OCR on degraded scans can produce plausible but wrong text; it is flagged as weak only below 60% confidence or on non-text-heavy values. Reviewers must compare with the page.
-5. In-memory rate limits reset on restart and are per process.
-6. No SSO, MFA, SCIM or fine-grained field-level permissions.
-7. Approval snapshots are hashed but not signed by an external trust anchor.
+5. Rate limits are durable in SQLite (single-host contract); scale-out requires a shared store.
+6. MFA is TOTP-based (authenticator app + recovery codes); there is no SSO/SCIM or field-level permissions.
+7. Approval snapshots are HMAC-signed when `DOC_INTEL_APPROVAL_SIGNING_KEY` is set; an external trust anchor / PKI is still out of scope.
 8. Denial of service at the network layer is delegated to the hosting environment.
 9. PDFium/Tesseract are third-party parsers; keep dependencies patched.
 
 ## 9. Deployment hardening checklist
 
 - [ ] Set `DOC_INTEL_COOKIE_SECURE=true` and terminate TLS.
-- [ ] Replace all seeded users and passwords; remove demo accounts.
+- [ ] Set `DOC_INTEL_ENCRYPTION_KEY` and `DOC_INTEL_APPROVAL_SIGNING_KEY` (store them separately from backups); run `npm run encrypt:blobs`.
+- [ ] Replace all seeded users and passwords; remove demo accounts; bootstrap the first owner with `npm run bootstrap:admin`.
 - [ ] Restrict filesystem permissions on `data/` to the service account.
-- [ ] Enable disk encryption and tested backups (DB + blobs).
-- [ ] Run behind a reverse proxy with request-size and rate limits.
+- [ ] Enable disk encryption and tested backups (DB + blobs) on a schedule.
+- [ ] Run behind a reverse proxy with request-size and rate limits; serve HTTPS.
 - [ ] Keep `DOC_INTEL_EMBEDDED_WORKER=false` and supervise `npm run worker`.
 - [ ] Decide and document whether a live model provider is permitted; if not, keep the offline provider.
 - [ ] Schedule `npm run retention` and monitor dead-letter jobs and provider failures.
-- [ ] Review CSP for your asset/CDN needs; the default is self-only.
+- [ ] Review CSP for your asset/CDN needs; the default is self-only with per-request nonces.

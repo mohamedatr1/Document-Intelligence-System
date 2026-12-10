@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { login, requireApiScope } from "@/lib/auth/session";
+import { login, requireApiScope, beginTotpEnrollment, confirmTotpEnrollment, verifyMfaForSession } from "@/lib/auth/session";
+import { totpCode } from "@/lib/auth/totp";
 import { changeOwnPassword, createUser, resetUserPassword, setUserActive } from "@/lib/auth/user-admin";
 import { one } from "@/lib/db/client";
 import { assertSeedModeAllowed } from "@/lib/db/seed";
@@ -88,4 +89,21 @@ describe("identity lifecycle and scoped access", () => {
     await expect(createUser(viewer, { email: `nope-${Date.now()}@northwind.test`, name: "Nope", role: "viewer" }))
       .rejects.toThrow(/Admin role required/);
   });
+
+  it("enrolls TOTP MFA and gates the session until verified", async () => {
+    const email = `mfa-${Date.now()}@northwind.test`;
+    const created = await createUser(admin, { email, name: "MFA Tester", role: "reviewer", password: "Mfa-Start-2026!" });
+    const enrollmentUser = userFor(email);
+    const enrollment = beginTotpEnrollment(enrollmentUser);
+    expect(enrollment.secret).toMatch(/^[a-f0-9]{40}$/);
+    expect(enrollment.recoveryCodes).toHaveLength(8);
+    const confirmed = confirmTotpEnrollment(enrollmentUser, totpCode(enrollment.secret));
+    expect(confirmed.ok).toBe(true);
+    const row = one<{ totp_confirmed_at: string | null }>("SELECT totp_confirmed_at FROM users WHERE id=?", created.id)!;
+    expect(row.totp_confirmed_at).toBeTruthy();
+    const loginResult = await login(email, "Mfa-Start-2026!", "127.0.0.1", "test");
+    expect(loginResult.mfaRequired).toBe(true);
+    const verified = verifyMfaForSession("mfa-test-session", created.id, org.orgId, totpCode(enrollment.secret));
+    expect(verified.ok).toBe(true);
+  }, 120_000);
 });

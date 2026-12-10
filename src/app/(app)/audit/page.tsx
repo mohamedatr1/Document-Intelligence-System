@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { requirePageUser } from "@/lib/auth/page-auth";
-import { roleAtLeast } from "@/lib/auth/session";
+import { requireAdminPageUser } from "@/lib/auth/page-auth";
 import { listAudit } from "@/lib/documents/queries";
 import { safeJsonParse } from "@/lib/util";
 import { Card, PageHeader, formatDateTime } from "@/components/ui";
@@ -11,8 +10,7 @@ export const dynamic = "force-dynamic";
 const PREFIXES = ["all", "document.", "field.", "run.", "evaluation.", "api_key.", "settings.", "auth.", "queue."];
 
 export default async function AuditPage(props: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const user = await requirePageUser();
-  if (!roleAtLeast(user.role, "admin")) redirect("/");
+  const user = await requireAdminPageUser();
   const sp = await props.searchParams;
   const action = typeof sp.action === "string" && PREFIXES.includes(sp.action) ? sp.action : "all";
   const events = listAudit(user.orgId, { action, limit: 200 });

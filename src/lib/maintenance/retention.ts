@@ -59,7 +59,10 @@ export function runRetention(): RetentionReport[] {
       }
     });
 
-    const sessions = run("DELETE FROM sessions WHERE expires_at < ?", now).changes;
+    const idleCutoff = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+    const sessions = run("DELETE FROM sessions WHERE expires_at < ? OR last_seen_at < ?", now, idleCutoff).changes;
+    run("DELETE FROM login_attempts WHERE updated_at < ?", idleCutoff);
+    run("DELETE FROM rate_limits WHERE updated_at < ?", new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString());
     const idempotency = run("DELETE FROM idempotency_keys WHERE created_at < ?", new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString()).changes;
     const metrics = run("DELETE FROM metric_events WHERE created_at < ?", new Date(Date.now() - 180 * 24 * 3600 * 1000).toISOString()).changes;
 

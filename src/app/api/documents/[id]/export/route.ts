@@ -1,4 +1,4 @@
-import { getSessionUser } from "@/lib/auth/session";
+import { getSessionUser, assertMfaSatisfied } from "@/lib/auth/session";
 import { errors } from "@/lib/errors";
 import { one } from "@/lib/db/client";
 import { getDocumentDetail } from "@/lib/documents/queries";
@@ -16,7 +16,8 @@ function csvEscape(value: unknown): string {
 
 export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
-    const user = await getSessionUser();
+    const rawUser = await getSessionUser();
+    const user = rawUser ? assertMfaSatisfied(rawUser) : null;
     if (!user) throw errors.unauthorized();
     const { id } = await ctx.params;
     const url = new URL(request.url);

@@ -1,7 +1,7 @@
 import { assertSameOrigin, json, readJson } from "@/lib/http";
 import { errorResponse } from "@/lib/errors";
 import { errors } from "@/lib/errors";
-import { getSessionUser, roleAtLeast } from "@/lib/auth/session";
+import { getSessionUser, roleAtLeast, assertMfaSatisfied } from "@/lib/auth/session";
 import { reprocessDocument, softDeleteDocument } from "@/lib/documents/review-service";
 import { recordAudit } from "@/lib/observability/audit";
 
@@ -10,7 +10,8 @@ export const runtime = "nodejs";
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
-    const user = await getSessionUser();
+    const rawUser = await getSessionUser();
+    const user = rawUser ? assertMfaSatisfied(rawUser) : null;
     if (!user) throw errors.unauthorized();
     const body = await readJson<{ action?: string; ids?: string[]; category?: string; provider?: string }>(request);
     const ids = Array.isArray(body.ids) ? body.ids.slice(0, 50) : [];

@@ -16,15 +16,17 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    command: "npm run start -- -p 3100 -H 127.0.0.1",
+    command: "npm run db:migrate && npm run seed && npm run start -- -p 3100 -H 127.0.0.1",
     url: "http://127.0.0.1:3100/login",
     reuseExistingServer: false,
     timeout: 180_000,
     env: {
-      // E2E is deterministic and offline; live provider behaviour is measured by the benchmark.
+      // Deterministic/offline E2E against an isolated data dir, fresh per run.
+      DOC_INTEL_DATA_DIR: "data/e2e-test",
       DOC_INTEL_EXTRACTION_PROVIDER: "heuristic",
       DOC_INTEL_ALLOW_INSECURE_LOOPBACK: "true",
       DOC_INTEL_COOKIE_SECURE: "false",
+      DOC_INTEL_EMBEDDED_WORKER: "true",
     },
   },
 });

@@ -1,5 +1,5 @@
 import { assertSameOrigin, json, readJson } from "@/lib/http";
-import { getSessionUser, roleAtLeast } from "@/lib/auth/session";
+import { getSessionUser, roleAtLeast, assertMfaSatisfied } from "@/lib/auth/session";
 import { errorResponse, errors } from "@/lib/errors";
 import { runEvaluation } from "@/lib/evaluation/runner";
 import { one } from "@/lib/db/client";
@@ -15,7 +15,8 @@ let evaluationInProgress = false;
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
-    const user = await getSessionUser();
+    const rawUser = await getSessionUser();
+    const user = rawUser ? assertMfaSatisfied(rawUser) : null;
     if (!user) throw errors.unauthorized();
     if (!roleAtLeast(user.role, "admin")) throw errors.forbidden("Admin role required");
     if (evaluationInProgress) throw errors.conflict("An evaluation run is already in progress");

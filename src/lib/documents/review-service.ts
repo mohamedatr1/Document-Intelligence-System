@@ -1,3 +1,5 @@
+import { createHmac } from "node:crypto";
+import { config } from "../config";
 import { all, one, run as sqlRun, withTransaction } from "../db/client";
 import { errors } from "../errors";
 import { normalizeCurrencyValue, normalizeStringValue, parseAmount, parseDateValue } from "../extraction/normalize";
@@ -27,6 +29,24 @@ function auditHash(value: unknown): string {
 
 function auditNoteLength(note: string | null | undefined): number {
   return note ? note.trim().length : 0;
+}
+
+function signSnapshot(snapshotHash: string): string {
+  const secret = config.security.approvalSigningKey;
+  if (!secret) return "";
+  return createHmac("sha256", secret).update(snapshotHash, "utf8").digest("hex");
+}
+
+export function verifyApprovalSignature(snapshotHash: string, signature: string | null): boolean {
+  if (!signature) return false;
+  const secret = config.security.approvalSigningKey;
+  if (!secret) return false;
+  const expected = signSnapshot(snapshotHash);
+  if (expected.length !== signature.length) return false;
+  // Constant-time comparison without importing timingSafeEqual at module top for clarity.
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ signature.charCodeAt(i);
+  return diff === 0;
 }
 
 function currentResolved(orgId: string, docId: string) {
@@ -340,6 +360,7 @@ export function approveDocument(input: { orgId: string; user: AuthUser; docId: s
       note: input.note ?? null,
     };
     const hash = sha256Hex(JSON.stringify(snapshot));
+    const signature = signSnapshot(hash);
 
     const updated = sqlRun(
       "UPDATE documents SET status='approved', approved_at=?, approved_by=?, updated_at=? WHERE id=? AND org_id=? AND status<>'approved' AND deleted_at IS NULL",
@@ -348,17 +369,17 @@ export function approveDocument(input: { orgId: string; user: AuthUser; docId: s
     if (!updated.changes) throw errors.conflict("Document is already approved");
 
     sqlRun(
-      `INSERT INTO approvals (id, org_id, document_id, document_version_id, pipeline_run_id, approved_by, approved_at, note, snapshot_json, snapshot_hash)
-       VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO approvals (id, org_id, document_id, document_version_id, pipeline_run_id, approved_by, approved_at, note, snapshot_json, snapshot_hash, signature)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       approvalId, input.orgId, freshDoc.id, freshDoc.current_version_id, run.id, input.user.id, now,
-      input.note?.slice(0, 1000) ?? null, JSON.stringify(snapshot), hash,
+      input.note?.slice(0, 1000) ?? null, JSON.stringify(snapshot), hash, signature || null,
     );
     sqlRun(
       `INSERT INTO review_decisions (id, org_id, document_id, document_version_id, reviewer_id, action, old_value, new_value, reason, created_at)
        VALUES (?,?,?,?,?,?,?,?,?,?)`,
       newId("rev"), input.orgId, freshDoc.id, freshDoc.current_version_id, input.user.id, "approve_document", freshDoc.status, "approved", input.note ?? null, now,
     );
-    return { approvalId, snapshotHash: hash, runId: run.id, versionId: freshDoc.current_version_id, fieldCount: resolved.length };
+    return { approvalId, snapshotHash: hash, signature, runId: run.id, versionId: freshDoc.current_version_id, fieldCount: resolved.length };
   });
 
   recordAudit({
@@ -370,7 +391,7 @@ export function approveDocument(input: { orgId: string; user: AuthUser; docId: s
     metadata: { approvalId, snapshotHash: approved.snapshotHash, versionId: approved.versionId, runId: approved.runId, fields: approved.fieldCount },
   });
   recordMetric(input.orgId, "review.approved_document", 1, "document");
-  return { ok: true, approvalId, snapshotHash: approved.snapshotHash };
+  return { ok: true, approvalId, snapshotHash: approved.snapshotHash, signature: approved.signature };
 }
 
 export function requestChanges(input: { orgId: string; user: AuthUser; docId: string; note: string; action?: "request_changes" | "reject_document" }) {

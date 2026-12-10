@@ -161,7 +161,7 @@ Full table in `docs/SECURITY.md`. Executed evidence:
 - Approval before required fields: HTTP **422** with blockers.
 - Worker crash: lease reclaimed, stage retried, attempt log records the expiry.
 
-Findings: no critical vulnerability was found in the implemented controls. Residual risks are documented (single-node storage, no at-rest encryption, heuristic injection detection, no SSO/MFA, in-memory rate limits).
+Findings: no critical vulnerability was found in the implemented controls. Residual risks are documented (single-node storage, heuristic injection detection). Blob encryption, HMAC-signed approvals, TOTP MFA, durable DB-backed rate limits and scoped/expiring API keys are now implemented and tested.
 
 ## 13. Reliability and recovery
 
@@ -203,11 +203,11 @@ Bottlenecks are OCR and page rasterisation. PDFium initialisation inflates the f
 3. The rule extractor is layout-specific and evaluated only on synthetic cases; real-world accuracy is unknown.
 4. OCR ships English-only; other languages need traineddata.
 5. Live model output varies across runs (line-item recall especially) and is slow (up to ~107 s p95); cost is not reported because no pricing is configured.
-6. No encryption at rest; rely on OS/volume encryption.
-7. No SSO/MFA/SCIM; seeded demo accounts.
-8. No external object storage adapter; backups are manual.
-9. In-memory rate limiting; no distributed limiter.
-10. Approval hashes prove snapshot integrity, not third-party non-repudiation.
+6. Blob encryption is implemented (AES-256-GCM, `DOC_INTEL_ENCRYPTION_KEY`); the SQLite file relies on volume encryption. Protect the key — losing it makes encrypted blobs unrecoverable.
+7. TOTP MFA with recovery codes is built in; SSO/SCIM are not. Demo seeding refuses production and a bootstrap owner flow exists.
+8. No external object storage adapter; backups are scripted (`npm run backup` + `backup:verify`).
+9. Rate limiting is durable in SQLite (single-host contract); scale-out needs a shared store.
+10. Approval snapshots are HMAC-signed when a signing key is configured; no external PKI non-repudiation.
 11. No scheduled retention job out of the box (manual/cron).
 12. No handwriting, stamps, signatures, rotation correction or complex multi-column contracts.
 

@@ -1,5 +1,5 @@
 import { errors } from "@/lib/errors";
-import { getSessionUser, roleAtLeast } from "@/lib/auth/session";
+import { getSessionUser, roleAtLeast, assertMfaSatisfied } from "@/lib/auth/session";
 import { json } from "@/lib/http";
 import { errorResponse } from "@/lib/errors";
 import { queueStats, providerFailureCount } from "@/lib/observability/metrics";
@@ -10,7 +10,8 @@ export const runtime = "nodejs";
 
 export async function GET() {
   try {
-    const user = await getSessionUser();
+    const rawUser = await getSessionUser();
+    const user = rawUser ? assertMfaSatisfied(rawUser) : null;
     if (!user) throw errors.unauthorized();
     return json({
       ok: true,

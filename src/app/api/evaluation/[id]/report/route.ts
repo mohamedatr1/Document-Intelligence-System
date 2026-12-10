@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { errors } from "@/lib/errors";
-import { getSessionUser, roleAtLeast } from "@/lib/auth/session";
+import { getSessionUser, roleAtLeast, assertMfaSatisfied } from "@/lib/auth/session";
 import { config } from "@/lib/config";
 import { one } from "@/lib/db/client";
 import { errorResponse } from "@/lib/errors";
@@ -10,7 +10,8 @@ export const runtime = "nodejs";
 
 export async function GET(_request: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
-    const user = await getSessionUser();
+    const rawUser = await getSessionUser();
+    const user = rawUser ? assertMfaSatisfied(rawUser) : null;
     if (!user) throw errors.unauthorized();
     const { id } = await ctx.params;
     if (!/^eval_[a-f0-9]{24}$/.test(id)) throw errors.validation("Invalid evaluation id");

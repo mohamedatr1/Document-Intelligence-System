@@ -17,11 +17,13 @@ const nextConfig: NextConfig = {
       ...(isProduction ? [{ key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" }] : []),
       {
         key: "Content-Security-Policy",
+        // Per-request nonce is set by src/proxy.ts; this static fallback must never
+        // carry 'unsafe-inline' for scripts in production.
         value: [
           "default-src 'self'",
           "img-src 'self' data: blob:",
           "style-src 'self' 'unsafe-inline'",
-          process.env.NODE_ENV === "production" ? "script-src 'self' 'unsafe-inline'" : "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+          process.env.NODE_ENV === "production" ? "script-src 'self'" : "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
           "connect-src 'self'",
           "object-src 'none'",
           "frame-src 'none'",

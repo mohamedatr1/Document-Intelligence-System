@@ -1,5 +1,5 @@
 import { errors } from "@/lib/errors";
-import { getSessionUser } from "@/lib/auth/session";
+import { getSessionUser, assertMfaSatisfied } from "@/lib/auth/session";
 import { one } from "@/lib/db/client";
 import { errorResponse } from "@/lib/errors";
 import { readBlob } from "@/lib/storage/blob-store";
@@ -8,7 +8,8 @@ export const runtime = "nodejs";
 
 export async function GET(_request: Request, ctx: { params: Promise<{ id: string; pageNo: string }> }) {
   try {
-    const user = await getSessionUser();
+    const rawUser = await getSessionUser();
+    const user = rawUser ? assertMfaSatisfied(rawUser) : null;
     if (!user) throw errors.unauthorized();
     const { id, pageNo } = await ctx.params;
     const pageNumber = Number(pageNo);

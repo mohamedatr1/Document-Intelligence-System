@@ -1,4 +1,4 @@
-import { getSessionUser } from "@/lib/auth/session";
+import { getSessionUser, assertMfaSatisfied } from "@/lib/auth/session";
 import { errors } from "@/lib/errors";
 import { one } from "@/lib/db/client";
 import { errorResponse } from "@/lib/errors";
@@ -10,7 +10,8 @@ export const runtime = "nodejs";
 
 export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
-    const user = await getSessionUser();
+    const rawUser = await getSessionUser();
+    const user = rawUser ? assertMfaSatisfied(rawUser) : null;
     if (!user) throw errors.unauthorized();
     const { id } = await ctx.params;
     const doc = getDocumentRow(user.orgId, id);

@@ -78,7 +78,7 @@ export function jobsFor(runId: string) {
 }
 
 export function userFor(email: string): {
-  id: string; orgId: string; orgName: string; orgSlug: string; email: string; name: string; role: "owner" | "reviewer" | "viewer"; sessionId: string; mustChangePassword: boolean;
+  id: string; orgId: string; orgName: string; orgSlug: string; email: string; name: string; role: "owner" | "reviewer" | "viewer"; sessionId: string; mustChangePassword: boolean; mfaVerified: boolean; mfaEnabled: boolean;
 } {
   const row = one<{ id: string; org_id: string; org_name: string; org_slug: string; email: string; name: string; role: "owner" | "reviewer" | "viewer" }>(
     `SELECT u.id, u.org_id, u.email, u.name, u.role, o.name AS org_name, o.slug AS org_slug
@@ -86,7 +86,7 @@ export function userFor(email: string): {
     email,
   )!;
   return {
-    id: row.id, orgId: row.org_id, orgName: row.org_name, orgSlug: row.org_slug, email: row.email, name: row.name, role: row.role, sessionId: "test-session", mustChangePassword: false,
+    id: row.id, orgId: row.org_id, orgName: row.org_name, orgSlug: row.org_slug, email: row.email, name: row.name, role: row.role, sessionId: "test-session", mustChangePassword: false, mfaVerified: true, mfaEnabled: false,
   };
 }
 
