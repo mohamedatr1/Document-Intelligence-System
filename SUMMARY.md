@@ -1,7 +1,7 @@
 # Summary of work
 
 **Project:** Document Intelligence System — enterprise document processing, extraction and verification platform.
-**Delivered:** a running application, a real processing pipeline, a review/approval workflow, a reproducible benchmark, 70 automated tests, and full documentation.
+**Delivered:** a running application, a real processing pipeline, a review/approval workflow, a reproducible benchmark, 81 automated tests (78 Vitest + 3 Playwright), and full documentation.
 **Date:** 2026-12-01 · **Environment:** Windows, Node.js 24.14.1, npm 11.11.0, no external database or model credentials.
 
 This file records what was built, the procedures followed, the problems found and fixed, the measured results, and the honest limits.
@@ -17,7 +17,7 @@ This file records what was built, the procedures followed, the problems found an
 - **Evidence-first data model**: every field links to a page, quote and bounding box; unsupported quotes are blocked from approval.
 - **Human workflow**: field approve/correct/reject, document approval gate, immutable approval snapshot hash, reopen, notes, full audit trail.
 - **Evaluation**: 17-case synthetic dataset with authored ground truth, executed benchmark, stored reports, per-case comparisons.
-- **Tests**: 77 Vitest tests (11 files) and 3 Playwright Chromium E2E tests.
+- **Tests**: 78 Vitest tests (11 files) and 3 Playwright Chromium E2E tests.
 - **Docs**: README, architecture, ADRs, security/threat model, evaluation, operations runbook, engineering report, this summary.
 
 ## 2. Procedure, phase by phase
@@ -101,7 +101,7 @@ The extractor was improved only with layout-generic logic (column geometry, mult
 ### Phase 9 — Final verification
 
 - `npm run typecheck` clean.
-- `npm run test`: 77 passed.
+- `npm run test`: 78 passed (11 files; rerun 2026-12-11).
 - `npm run test:e2e`: 3 passed (production build).
 - `npm run bench:run`: 17 cases, metrics below.
 - `npm run build`: success.
@@ -188,7 +188,7 @@ npm run build
 | Failures diagnosable/recoverable | ✅ | attempts, dead-letter, errors, reclaim |
 | Async state reliable | ✅ | lease/recovery/retry tests |
 | Cross-tenant access prevented | ✅ | API 404s + browser test |
-| Automated tests execute | ✅ | 77 + 3 |
+| Automated tests execute | ✅ | 78 + 3 |
 | Evaluation dataset/method available | ✅ | `benchmark/`, `docs/EVALUATION.md` |
 | Benchmark reflects executed runs | ✅ | stored reports, reproducible |
 | Operational documentation | ✅ | README, ARCHITECTURE, OPERATIONS, SECURITY |
@@ -196,16 +196,16 @@ npm run build
 ## 7. Honest limitations
 
 - Single node (SQLite + filesystem). Not horizontally scalable; `node:sqlite` is experimental.
-- No encryption at rest, no SSO/MFA, seeded demo accounts.
+- Encryption at rest (AES-256-GCM blob envelopes), TOTP MFA, scoped/expiring API keys, login lockout and HMAC-signed approvals are implemented. SSO/SCIM, external PKI and email delivery are not. Demo seed accounts exist for local evaluation — change or disable them before any real deployment, and rotate the workspace OpenCode Go key, which was exposed in session output during development.
 - Rule extractor accuracy is established only on synthetic data; real documents may fail differently.
 - OCR is English-only by default; degraded scans genuinely produce errors (reported, not hidden).
-- The live model adapter is implemented and was executed: OpenCode Go with a dedicated `OPENCODE_GO_API_KEY` produced 90.08–93.79% field accuracy across two full benchmark runs (96–97% evidence, 8–107 s p95). Quality is variable, especially line-item recall, so the app keeps the offline extractor as the default; switch with `DOC_INTEL_EXTRACTION_PROVIDER=opencode-go`.
+- The live model adapter is implemented and was executed: OpenCode Go with a dedicated `OPENCODE_GO_API_KEY` produced 90.08–93.79% field accuracy across two full benchmark runs (96–97% evidence, 30.5–106.7 s p95). Quality is variable, especially line-item recall. The deterministic extractor remains the code default and the test/E2E provider; switch the live provider with `DOC_INTEL_EXTRACTION_PROVIDER=opencode-go` (this workspace's `.env` does).
 - No scheduled retention job, no external object storage, no third-party signature on approvals.
 
 ## 8. What I would do next
 
 1. Add PostgreSQL + object storage adapters and a queue claim using `SKIP LOCKED` for multi-node scale.
 2. Run a consented, representative evaluation corpus and publish per-layout error analysis.
-3. Verify the live model adapter (accuracy, abstention, latency, cost) against the same dataset.
-4. Add SSO/MFA, field-level permissions and encryption at rest.
+3. Extend live-provider evaluation to cost tracking and per-layout error analysis (connectivity, accuracy and latency were verified against OpenCode Go on the synthetic set — see §7).
+4. Add SSO/SCIM and field-level permissions (TOTP MFA and AES-256-GCM encryption at rest are done).
 5. Add automated retention scheduling and alerting on dead-letter jobs.

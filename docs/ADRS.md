@@ -86,6 +86,8 @@ Each record states the decision, the alternatives considered, and the consequenc
 
 **Consequences.** The benchmark measures a real implementation. Accuracy is layout-dependent (97% on the synthetic set, 50% on the deliberately degraded scan). The adapter's live behaviour remains unverified and is labelled as such.
 
+**Update (2026-12-11).** A dedicated OpenCode Go key (`OPENCODE_GO_API_KEY`) was provisioned and the adapter executed end-to-end: two full benchmark runs measured 93.79% and 90.08% field accuracy (p95 30.5–106.7 s; line-item recall inconsistent). The deterministic extractor remains the code default and the test/E2E provider; this workspace's `.env` activates `opencode-go`.
+
 ---
 
 ## ADR-007 — Evidence-first schema with raw/normalised values and immutable extraction
@@ -127,6 +129,8 @@ Each record states the decision, the alternatives considered, and the consequenc
 **Alternatives.** BLOB columns (bloat, vacuum pain), S3 (no credentials; adapter not implemented), base64 in JSON (wasteful).
 
 **Consequences.** Efficient dedupe and streaming; requires filesystem permissions and backups; multi-node requires shared storage. No encryption at rest from the app.
+
+**Update.** Encryption at rest was added later (AES-256-GCM blob envelopes, `npm run encrypt:blobs` migration; see `docs/SECURITY.md`). The SQLite file itself still relies on volume/filesystem protection.
 
 ---
 

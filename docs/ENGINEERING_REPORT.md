@@ -2,7 +2,7 @@
 
 Date: 2026-12-01 · Environment: Windows workstation, Node.js v24.14.1, npm 11.11.0, no external database. An OpenCode Go key is configured under its own `OPENCODE_GO_API_KEY` variable; live extraction was executed and measured (see §11 and §17).
 
-This report separates what was **executed and measured** from what is **implemented but unverified**. No metric is hand-written; every number below comes from a command run in this workspace.
+This report separates **executed and measured** results from items that remain unverified or blocked; such items are labelled as such. No metric is hand-written; every number below comes from a command run in this workspace. The live provider path was executed via OpenCode Go (see §11, §17 and §20).
 
 ---
 
@@ -17,9 +17,9 @@ Key measured results (synthetic dataset, offline provider):
 - **99.58%** evidence support; **0%** unsupported extractions presented.
 - **100%** of expected business-rule failures detected.
 - **0** processing failures; median 341 ms, p95 3.3 s per document.
-- **77** Vitest tests and **3** Playwright tests pass; production build succeeds.
+- **78** Vitest tests and **3** Playwright tests pass; production build succeeds.
 
-The system is **not claimed production-ready**. It is a single-node architecture with documented gaps: SQLite/`node:sqlite`, local filesystem storage, no at-rest encryption, no SSO/MFA, no external model verification, and a rule extractor whose accuracy is only established on a synthetic dataset.
+The system is **production-hardened for single-node deployment and portfolio presentation**, not claimed multi-node production scale. Documented gaps: SQLite/`node:sqlite` (experimental), local filesystem storage, no SSO/SCIM or external PKI, a rule extractor whose accuracy is only established on a synthetic dataset, and variable live-model line-item recall. AES-256-GCM blob encryption, TOTP MFA, scoped API keys and HMAC-signed approvals are implemented; live extraction was verified against OpenCode Go.
 
 ## 2. Product capabilities delivered
 
@@ -59,7 +59,7 @@ The system is **not claimed production-ready**. It is a single-node architecture
 - **Worker**: embedded (default) or standalone; same queue.
 - **PDF**: PDF.js 4.10 for positioned text; PDFium 3.0 (WASM) for rasterising; `@napi-rs/canvas` for PNG encoding.
 - **OCR**: Tesseract.js 7 with local English traineddata.
-- **Extraction**: deterministic rule provider (default) and OpenAI-compatible adapter.
+- **Extraction**: deterministic rule provider (code default; forced by tests/E2E) and OpenAI-compatible adapter (OpenCode Go activated by this workspace's `.env`).
 - **Validation**: Zod schema + independent business rules.
 - **UI**: server components for reads, small client components for interaction; Tailwind 4.
 - **Tests**: Vitest 3 + Playwright 1.56 (Chromium 141).
@@ -175,9 +175,9 @@ Findings: no critical vulnerability was found in the implemented controls. Resid
 
 ## 14. Automated test results
 
-Command: `npm run test` → **11 files, 77 tests passed**. Coverage includes normalisation, classification/abstention, schema strictness, business rules, evidence verification, injection screening, upload security, OCR (real Tesseract), pipeline integration, tenant isolation, review/approval, queue recovery/retry/dead-letter/cancellation, stale-lease and cancel-then-reclaim races, atomic approval, identity lifecycle and API-key scopes.
+Command: `npm run test` → **11 files, 78 tests passed** (rerun 2026-12-11). Coverage includes normalisation, classification/abstention, schema strictness, business rules, evidence verification, injection screening, upload security, OCR (real Tesseract), pipeline integration, tenant isolation, review/approval, queue recovery/retry/dead-letter/cancellation, stale-lease and cancel-then-reclaim races, atomic approval, identity lifecycle and API-key scopes.
 
-Command: `npm run test:e2e` → **3 Chromium tests passed**, ~15–22 s (production build): upload → auto-refresh → page image → evidence → field approval → blocked document approval → note in audit trail → cross-tenant 404; malicious upload rejection; mobile layout and navigation.
+Command: `npm run test:e2e` → **3 Chromium tests passed** (production build; rerun 2026-12-11 on a loaded workstation took ~4.5 min including server start — E2E timeouts were raised to 600 s for slow machines, assertions unchanged): upload → auto-refresh → page image → evidence → field approval → blocked document approval → note in audit trail → cross-tenant 404; malicious upload rejection; mobile layout and navigation.
 
 Command: `npm run build` → compiled successfully, TypeScript clean, 13 static pages generated.
 
@@ -218,7 +218,7 @@ Bottlenecks are OCR and page rasterisation. PDFium initialisation inflates the f
 | OCR (Tesseract.js) | ✅ executed locally | OCR tests, scanned benchmark cases |
 | PDF text (PDF.js) | ✅ executed | all digital cases |
 | Page rendering (PDFium) | ✅ executed | page images and OCR input |
-| OpenAI-compatible model (OpenCode Go) | ✅ wired, executed, active in `.env`; quality variable | `OPENCODE_GO_API_KEY` (dedicated, not OpenAI), base `https://opencode.ai/inference/go/v1`, model `deepseek-v4.1-flash`, `x-opencode-session`, custom user agent. `npm run provider:check` passes. Two full benchmark runs: 93.79% and 90.08% field accuracy, 96–97% evidence support, 8–107 s p95. Line-item recall inconsistent; tests and E2E force the deterministic provider |
+| OpenAI-compatible model (OpenCode Go) | ✅ wired, executed, active in `.env`; quality variable | `OPENCODE_GO_API_KEY` (dedicated, not OpenAI), base `https://opencode.ai/inference/go/v1`, model `deepseek-v4.1-flash`, `x-opencode-session`, custom user agent. `npm run provider:check` passes. Two full benchmark runs: 93.79% and 90.08% field accuracy, 96–97% evidence support, 30.5–106.7 s p95. Line-item recall inconsistent; tests and E2E force the deterministic provider |
 | Email/SSO/storage SaaS | not integrated | out of scope |
 
 Data handling: the default configuration makes no external calls. If the live provider is enabled, only extracted page text is sent; that decision and its provider-side retention implications are the operator's responsibility.
@@ -250,7 +250,7 @@ npm run build
 Observed outcomes in this workspace:
 
 - `typecheck`: exit 0, no diagnostics.
-- `test`: 77 passed (11 files).
+- `test`: 78 passed (11 files; rerun 2026-12-11).
 - `test:e2e`: 3 passed (Chromium).
 - `bench:run`: 17 cases, 97.06% field accuracy, report at `benchmark/runs/eval_8f437af06b7c5eb743ffae5d.json`.
 - `smoke`: five stages `done`, 22 fields, all evidence supported.
@@ -285,21 +285,21 @@ GET  /api/documents/:id/export    200 after approval
 
 **Implemented and verified (with caveats)**
 
-- Live OpenCode Go extraction (dedicated `OPENCODE_GO_API_KEY`, session routing, structured output, evidence verification). Two full runs measured 93.79% and 90.08% field accuracy, 96–97% evidence support, 8–107 s p95; line-item recall varied. Details: `docs/EVALUATION.md`.
+- Live OpenCode Go extraction (dedicated `OPENCODE_GO_API_KEY`, session routing, structured output, evidence verification). Two full runs measured 93.79% and 90.08% field accuracy, 96–97% evidence support, 30.5–106.7 s p95; line-item recall varied. Details: `docs/EVALUATION.md`.
 - Multi-language OCR (English data only; lexicon supports DE/FR/ES for digital text).
 - Approval reopening (implemented; covered by code paths and UI, not a dedicated automated test).
 - Retention purge (implemented and manually runnable; no scheduler).
 
 **Blocked by environment**
 
-- Real external LLM evaluation and cost measurement (no API key/budget).
+- Representative real-world LLM evaluation and production cost measurement (live runs were executed on the synthetic set only; no production traffic or cost data).
 - A truly representative real-world document corpus (confidentiality/consent; prohibited from fabricating results).
 - Cloud object storage and Postgres migration (no provisioned services).
 
 **Deliberately out of scope**
 
-- SSO/MFA/SCIM, email, workflow designer, handwriting/signature extraction, Kubernetes deployment, mobile apps.
+- SSO/SCIM, email, workflow designer, handwriting/signature extraction, Kubernetes deployment, mobile apps. (TOTP MFA is implemented — see SECURITY.md.)
 
 ## Closing assessment
 
-The platform demonstrates controlled, measurable, auditable AI-assisted document processing rather than an OCR wrapper. The strongest properties are evidence-first extraction, the separation of structural/business/human statuses, the approval gate, and a durable queue that survives failure. The weakest properties are the single-node storage model, the rule extractor's generalisation, and the unverified live model path — all stated plainly here and in the UI.
+The platform demonstrates controlled, measurable, auditable AI-assisted document processing rather than an OCR wrapper. The strongest properties are evidence-first extraction, the separation of structural/business/human statuses, the approval gate, and a durable queue that survives failure. The weakest properties are the single-node storage model, the rule extractor's generalisation, and the live model's variable line-item recall and latency — all stated plainly here and in the UI.

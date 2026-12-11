@@ -114,8 +114,8 @@ Ingestion idempotency (`Idempotency-Key`) is stored per organisation and returns
 
 Two providers behind one interface (`ExtractionProvider`):
 
-- `heuristic` (default) — deterministic, offline. Label lexicons in English, German, French and Spanish; column splitting from span geometry; table parsing from header anchors; issuer/merchant fallbacks. This is a real extractor, not a mock, and is the provider behind the reported benchmark numbers.
-- `openai` — OpenAI-compatible chat completions with strict JSON-schema response format. The system prompt treats document text as untrusted data, forbids tool use, requires exact evidence quotes and allows abstention. It is **implemented but unverified** without credentials.
+- `heuristic` (code default when `DOC_INTEL_EXTRACTION_PROVIDER` is unset; forced by tests/E2E) — deterministic, offline. Label lexicons in English, German, French and Spanish; column splitting from span geometry; table parsing from header anchors; issuer/merchant fallbacks. This is a real extractor, not a mock, and is the provider behind the offline benchmark numbers.
+- `openai` / `opencode-go` — OpenAI-compatible chat completions with strict JSON-schema response format. The system prompt treats document text as untrusted data, forbids tool use, requires exact evidence quotes and allows abstention. **Verified live** against OpenCode Go with a dedicated `OPENCODE_GO_API_KEY` (two full benchmark runs: 93.79% and 90.08% field accuracy; p95 30.5–106.7 s); this workspace's `.env` activates it via `DOC_INTEL_EXTRACTION_PROVIDER=opencode-go`. Without credentials a run records a clear configuration error and dead-letters after retries.
 
 Provider output is never trusted as a value:
 

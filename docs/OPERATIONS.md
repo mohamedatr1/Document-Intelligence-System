@@ -61,7 +61,7 @@ Automated equivalents: `tests/queue.integration.test.ts` ("leases a job, survive
 
 - `heuristic` is offline and deterministic; the only expected failures are parser/OCR errors.
 - `opencode-go` without `OPENCODE_GO_API_KEY` records a failed `extraction_run` with a clear configuration error and retries up to 3 times before dead-lettering. OCR/classification results are preserved.
-- With a valid Go key, live extraction works but is slower (measured 8–107 s p95). Empty or incomplete model output is recorded as abstention/validation errors, never auto-approved.
+- With a valid Go key, live extraction works but is slower (measured p95 30.5–106.7 s across two benchmark runs). Empty or incomplete model output is recorded as abstention/validation errors, never auto-approved.
 - With a Go key lacking entitlement, the provider returns **403 EntitlementError**; the run fails after retries with that provider message recorded. Run `npm run provider:check` before switching the provider.
 - Unknown provider keys are rejected when reprocessing.
 - Provider failures are counted in `/api/health` and the Overview.
@@ -154,4 +154,4 @@ npm run build
 npm run release:check
 ```
 
-Expected: TypeScript clean; 77 Vitest tests pass; 3 Playwright tests pass; benchmark reports 97.06% field accuracy (offline) or the live OpenCode Go range (90–94%); smoke prints all five stages `done`; production build succeeds; `npm run release:check` passes.
+Expected: TypeScript clean; 78 Vitest tests pass; 3 Playwright tests pass; benchmark reports 97.06% field accuracy (offline) or the live OpenCode Go range (90–94%); smoke prints all five stages `done`; production build succeeds; `npm run release:check` passes.

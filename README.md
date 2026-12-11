@@ -102,7 +102,7 @@ npm run bench:run       # prints measured metrics, writes benchmark/runs/<id>.js
 npm run release:check
 ```
 
-Current results (actual executed runs, synthetic dataset, offline provider): field accuracy **97.06%**, precision **97.90%**, recall **97.06%**, evidence support **99.58%**, classification **100%**, unsupported extractions **0%**. Live OpenCode Go: **90–94%** field accuracy, 96–97% evidence, 15–107 s p95 latency. Full methodology and caveats: [docs/EVALUATION.md](docs/EVALUATION.md).
+Current results (actual executed runs, synthetic dataset, offline provider): field accuracy **97.06%**, precision **97.90%**, recall **97.06%**, evidence support **99.58%**, classification **100%**, unsupported extractions **0%**. Live OpenCode Go: **90–94%** field accuracy, 96–97% evidence, 30.5–106.7 s p95 latency. Full methodology and caveats: [docs/EVALUATION.md](docs/EVALUATION.md).
 
 ## Documentation
 
@@ -120,9 +120,9 @@ Current results (actual executed runs, synthetic dataset, offline provider): fie
 
 - Single-node architecture: SQLite (WAL) and the local filesystem. It does not horizontally scale; the queue is designed for one node with one or more workers on shared storage.
 - `node:sqlite` is still flagged experimental by Node 24; pin the runtime.
-- The default extractor is a deterministic rule engine tuned to common business layouts, not a general-purpose model. Its measured accuracy applies to this synthetic dataset only.
+- The code-default extractor (and the one automated tests/E2E force) is a deterministic rule engine tuned to common business layouts, not a general-purpose model. Its measured accuracy applies to this synthetic dataset only. This workspace's `.env` switches the live default to OpenCode Go (next bullet).
 - OCR ships with English language data. German/French/Spanish label lexicons work for digital text; OCR in those languages requires adding traineddata.
-- The live model adapter is implemented, schema-constrained and was executed against OpenCode Go with a dedicated `OPENCODE_GO_API_KEY`: two full benchmark runs measured **93.79% and 90.08%** field accuracy, 96–97% evidence support and 8–107 s p95. Line-item recall is inconsistent, so the deterministic extractor remains the safer choice for offline work and is used by tests; this workspace `.env` nonetheless activates OpenCode Go.
+- The live model adapter is implemented, schema-constrained and was executed against OpenCode Go with a dedicated `OPENCODE_GO_API_KEY`: two full benchmark runs measured **93.79% and 90.08%** field accuracy, 96–97% evidence support and 30.5–106.7 s p95. Line-item recall is inconsistent, so the deterministic extractor remains the safer choice for offline work and is used by tests; this workspace `.env` nonetheless activates OpenCode Go.
 - Blobs are AES-256-GCM encrypted at rest when `DOC_INTEL_ENCRYPTION_KEY` is set (`npm run encrypt:blobs` migrates legacy blobs); the SQLite file itself is protected by volume encryption and filesystem permissions. Back up the key separately — losing it makes encrypted blobs unrecoverable.
 - Approvals are HMAC-signed when `DOC_INTEL_APPROVAL_SIGNING_KEY` is set (in addition to the snapshot hash); an external trust anchor / PKI remains out of scope.
 - No SSO/SCIM, email delivery or external object storage adapter yet. TOTP MFA with recovery codes is built in (`/settings/mfa`); enforce it for admins with `DOC_INTEL_REQUIRE_MFA_FOR_ADMINS=true`.

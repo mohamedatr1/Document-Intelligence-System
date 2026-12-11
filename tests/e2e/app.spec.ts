@@ -8,9 +8,11 @@ async function signIn(page: Page, credentials: { email: string; password: string
   for (let attempt = 0; attempt < 2; attempt++) {
     await page.getByRole("button", { name: "Sign in" }).click();
     try {
-      await page.waitForURL((url) => url.pathname === "/", { timeout: 20_000 });
+      await page.waitForURL((url) => url.pathname === "/", { timeout: 60_000 });
       break;
     } catch {
+      // A slow first submit may still have landed on the dashboard.
+      if (new URL(page.url()).pathname === "/") break;
       if (attempt === 1) throw new Error("Sign-in did not navigate to the dashboard");
     }
   }
@@ -19,7 +21,7 @@ async function signIn(page: Page, credentials: { email: string; password: string
 
 test.describe("document intelligence end-to-end", () => {
   test("upload, inspect evidence, approve a field and enforce access control", async ({ page }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(600_000);
     await signIn(page, CREDENTIALS.northwindReviewer);
     const { file, invoiceNumber } = await uniqueInvoicePdf(Date.now().toString(36));
 
