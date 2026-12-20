@@ -39,7 +39,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
       });
     }
 
-    return Response.json({
+    const payload = {
       document: {
         id: detail.doc.id,
         title: detail.doc.title,
@@ -60,7 +60,16 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
         evidence: f.evidence.map((e) => ({ page: e.page_no, snippet: e.snippet, verified: Boolean(e.verified), source: e.source_kind })),
       })),
       validations: detail.validations.map((v) => ({ rule: v.rule_code, severity: v.severity, passed: Boolean(v.passed), message: v.message })),
-    }, { headers: { "cache-control": "no-store" } });
+    };
+    // attachment disposition so browsers download the file instead of rendering the JSON inline.
+    return new Response(`${JSON.stringify(payload, null, 2)}\n`, {
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "content-disposition": `attachment; filename="${detail.doc.id}-approved.json"`,
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      },
+    });
   } catch (err) {
     return errorResponse(err);
   }
