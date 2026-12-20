@@ -4,6 +4,7 @@ import { totpCode } from "@/lib/auth/totp";
 import { changeOwnPassword, createUser, resetUserPassword, setUserActive } from "@/lib/auth/user-admin";
 import { one } from "@/lib/db/client";
 import { assertSeedModeAllowed } from "@/lib/db/seed";
+import { buildApprovedFieldsCsv, csvEscape } from "@/lib/export/csv";
 import { setup, userFor, type TestOrg } from "./helpers";
 
 let org: TestOrg;
@@ -77,11 +78,24 @@ describe("identity lifecycle and scoped access", () => {
     expect(() => assertSeedModeAllowed("test")).not.toThrow();
   });
 
-  it("CSV neutralisation is covered by the export helper contract", () => {
-    // Direct behaviour is covered by the export route; this guards the literal prefix rule.
-    const dangerous = "=cmd|' /C calc'!A0";
-    const neutralised = dangerous.replace(/^\s*[=+@-]/, (match) => `'${match}`);
-    expect(neutralised.startsWith("'=")).toBe(true);
+  it("exports CSV as UTF-8 with BOM, locale-safe dates/numbers and neutralised formulas", () => {
+    const csv = buildApprovedFieldsCsv([
+      { field_path: "issue_date", label: "Issue date", data_type: "date", currentValue: "2026-12-14", status: "approved", corrected: false, evidence: [{ page_no: 1, verified: 1, snippet: "Date d'émission : 14/12/2026" }] },
+      { field_path: "total_amount", label: "Total", data_type: "number", currentValue: 582624, status: "approved", corrected: false, evidence: [{ page_no: 1, verified: 1, snippet: "NET À PAYER (TTC) : 582 624,00 DA" }] },
+      { field_path: "payment_terms", label: "Payment terms", data_type: "string", currentValue: "Espèces (comptant à la livraison)", status: "approved", corrected: false, evidence: [] },
+      { field_path: "note", label: "Note", data_type: "string", currentValue: '=HYPERLINK("http://example.invalid")', status: "approved", corrected: false, evidence: [] },
+    ]);
+    // UTF-8 BOM so Excel does not decode accented text as ANSI.
+    expect(csv.charCodeAt(0)).toBe(0xfeff);
+    expect(csv.startsWith("\uFEFFfield_path,label,value,status,corrected,evidence_page,evidence_verified,evidence_snippet\r\n")).toBe(true);
+    // ISO dates stay ISO text in spreadsheets instead of becoming 12/14/2026.
+    expect(csv).toContain('"=""2026-12-14"""');
+    // Raw numbers (no locale-ambiguous thousands separators).
+    expect(csv).toContain(",582624,approved,");
+    expect(csv).toContain("Espèces (comptant à la livraison)");
+    // Document-supplied formulas are neutralised.
+    expect(csv).toContain(`"'=HYPERLINK(""http://example.invalid"")"`);
+    expect(csvEscape("=cmd|' /C calc'!A0").startsWith("'=")).toBe(true);
   });
 
   it("creates users only for admins", async () => {
