@@ -4,7 +4,8 @@ export type NormalizedBox = { x: number; y: number; w: number; h: number };
 
 export type TextSpan = {
   text: string;
-  start: number; // offset within the line text
+  /** Absolute offset within the page text (same coordinate space as line.start / line.end). */
+  start: number;
   end: number;
   bbox: NormalizedBox;
   confidence?: number;
@@ -141,15 +142,16 @@ export function locateSnippet(pages: PageText[], needle: string): EvidenceLocati
     const boxes: NormalizedBox[] = [];
     for (const line of page.lines) {
       if (line.end <= idx || line.start >= end) continue;
+      const lineBoxes: NormalizedBox[] = [];
       for (const span of line.spans) {
-        const sStart = line.start + span.start;
-        const sEnd = line.start + span.end;
+        const sStart = span.start;
+        const sEnd = span.end;
         if (sEnd <= idx || sStart >= end) continue;
         const localStart = Math.max(0, idx - sStart);
         const localEnd = Math.min(span.text.length, end - sStart);
         const ratioStart = span.text.length ? localStart / span.text.length : 0;
         const ratioEnd = span.text.length ? localEnd / span.text.length : 1;
-        boxes.push(
+        lineBoxes.push(
           normalizeBbox({
             x: span.bbox.x + span.bbox.w * ratioStart,
             y: span.bbox.y,
@@ -158,7 +160,8 @@ export function locateSnippet(pages: PageText[], needle: string): EvidenceLocati
           }),
         );
       }
-      if (!boxes.length) boxes.push(line.bbox);
+      // Only fall back to the whole-line box when this line has no span geometry to slice.
+      boxes.push(...(lineBoxes.length ? lineBoxes : [line.bbox]));
     }
 
     const candidate: EvidenceLocation = {
@@ -191,13 +194,15 @@ export function boxForRange(page: PageText, start: number, end: number): Normali
   const boxes: NormalizedBox[] = [];
   for (const line of page.lines) {
     if (line.end <= start || line.start >= end) continue;
+    const lineBoxes: NormalizedBox[] = [];
     for (const span of line.spans) {
-      const sStart = line.start + span.start;
-      const sEnd = line.start + span.end;
+      const sStart = span.start;
+      const sEnd = span.end;
       if (sEnd <= start || sStart >= end) continue;
-      boxes.push(spanSlice(span, Math.max(0, start - sStart), Math.min(span.text.length, end - sStart)));
+      lineBoxes.push(spanSlice(span, Math.max(0, start - sStart), Math.min(span.text.length, end - sStart)));
     }
-    if (!boxes.length) boxes.push(line.bbox);
+    // Only fall back to the whole-line box when this line has no span geometry to slice.
+    boxes.push(...(lineBoxes.length ? lineBoxes : [line.bbox]));
   }
   return unionBoxes(boxes);
 }

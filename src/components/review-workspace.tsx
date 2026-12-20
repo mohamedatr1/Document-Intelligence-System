@@ -325,7 +325,19 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
                 {error ? <p role="alert" className="mb-2 rounded bg-danger-soft px-2 py-1 text-[0.76rem] text-danger">{error}</p> : null}
                 {action === null ? (
                   <div className="flex flex-wrap gap-2">
-                    <button type="button" className="btn btn-accent" onClick={() => submitFieldAction("approve")} disabled={busy}>
+                    <button
+                      type="button"
+                      className="btn btn-accent"
+                      onClick={() => {
+                        if (selected.evidenceStatus === "weak" && !selected.corrected) {
+                          setReason("");
+                          setAction("approve");
+                        } else {
+                          void submitFieldAction("approve");
+                        }
+                      }}
+                      disabled={busy}
+                    >
                       {busy ? "Saving…" : "Approve field"}
                     </button>
                     <button type="button" className="btn" onClick={() => { setAction("correct"); setCorrection(selected.valueText === "—" ? "" : selected.valueText); }}>Correct value</button>
@@ -348,6 +360,25 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
                       <button type="button" className="btn" onClick={() => setAction(null)}>Cancel</button>
                     </div>
                     <p className="text-[0.7rem] text-ink-500">The original extraction is preserved; this correction is stored as a separate review decision.</p>
+                  </div>
+                ) : action === "approve" ? (
+                  <div className="space-y-2">
+                    <label className="block">
+                      <span className="label">Acknowledgement note (required for weak evidence)</span>
+                      <input
+                        className="input"
+                        value={reason}
+                        onChange={(e) => setReason(e.target.value)}
+                        placeholder="e.g. Verified against the page; DA is the Algerian dinar (DZD)"
+                      />
+                    </label>
+                    <div className="flex gap-2">
+                      <button type="button" className="btn btn-accent" disabled={busy || reason.trim().length < 3} onClick={() => submitFieldAction("approve")}>
+                        {busy ? "Saving…" : "Confirm approval"}
+                      </button>
+                      <button type="button" className="btn" onClick={() => setAction(null)}>Cancel</button>
+                    </div>
+                    <p className="text-[0.7rem] text-ink-500">The note is recorded on the review decision and in the audit trail.</p>
                   </div>
                 ) : (
                   <div className="space-y-2">

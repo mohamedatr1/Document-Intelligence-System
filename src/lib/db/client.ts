@@ -10,9 +10,10 @@ declare global {
 function open(): DatabaseSync {
   ensureDataDirs();
   const database = new DatabaseSync(config.dbPath);
+  // Set the busy timeout first so concurrent openers (e.g. next build workers) wait instead of failing.
+  database.exec("PRAGMA busy_timeout = 5000");
   database.exec("PRAGMA journal_mode = WAL");
   database.exec("PRAGMA foreign_keys = ON");
-  database.exec("PRAGMA busy_timeout = 5000");
   database.exec("PRAGMA synchronous = NORMAL");
   database.exec("PRAGMA journal_size_limit = 67108864");
   return database;

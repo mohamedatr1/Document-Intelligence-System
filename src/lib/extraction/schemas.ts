@@ -28,7 +28,8 @@ const invoiceFields: FieldDef[] = [
   { key: "due_date", label: "Due date", type: "date", required: false, description: "Date payment is due (ISO 8601)." },
   { key: "currency", label: "Currency", type: "currency", required: true, description: "ISO 4217 currency code." },
   { key: "subtotal", label: "Subtotal", type: "number", required: false, description: "Net amount before tax." },
-  { key: "tax_amount", label: "Tax", type: "number", required: false, description: "Total tax amount." },
+  { key: "tax_amount", label: "Tax", type: "number", required: false, description: "Total tax amount (e.g. TVA, VAT)." },
+  { key: "other_charges", label: "Other charges", type: "number", required: false, description: "Charges added after tax that are included in the total, e.g. stamp duty (droit de timbre), shipping or fees. Omit if none." },
   { key: "total_amount", label: "Total", type: "number", required: true, description: "Gross amount payable." },
   { key: "payment_terms", label: "Payment terms", type: "string", required: false, description: "Payment terms text, e.g. Net 30." },
   {

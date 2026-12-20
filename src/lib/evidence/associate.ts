@@ -70,6 +70,52 @@ function containsToken(text: string, variant: string): boolean {
   return new RegExp(`(?<![\\d])${escapeRegex(variant.toLowerCase())}(?![\\d])`).test(text);
 }
 
+/** ISO currency codes and the symbols/abbreviations documents actually print. */
+const CURRENCY_ALIASES: Record<string, string[]> = {
+  DZD: ["DA", "DZD"],
+  EUR: ["€", "EUR"],
+  USD: ["$", "USD", "US$"],
+  GBP: ["£", "GBP"],
+  MAD: ["MAD", "DH", "DHS"],
+  TND: ["TND", "DT"],
+  CHF: ["CHF"],
+  CAD: ["CAD", "C$"],
+  AUD: ["AUD", "A$"],
+  SAR: ["SAR", "SR"],
+  AED: ["AED", "DH"],
+  EGP: ["EGP", "LE"],
+  JPY: ["JPY", "¥"],
+  CNY: ["CNY", "RMB", "¥"],
+};
+
+function containsWord(text: string, variant: string): boolean {
+  // Letter/digit boundaries stop "DA" from matching inside "DATE".
+  return new RegExp(`(?<![\\p{L}\\d])${escapeRegex(variant.toLowerCase())}(?![\\p{L}\\d])`, "u").test(text);
+}
+
+function wordTokens(s: string): string[] {
+  return s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+/**
+ * Values assembled from two visual lines (e.g. a wrapped description) are not a
+ * contiguous substring, but their words still appear in order inside the quote.
+ */
+function tokensAppearInOrder(value: string, snippet: string): boolean {
+  const needle = wordTokens(value);
+  if (needle.length < 3) return false;
+  let i = 0;
+  for (const token of wordTokens(snippet)) {
+    if (token === needle[i]) i++;
+    if (i === needle.length) return true;
+  }
+  return false;
+}
+
 function valueAppearsIn(snippet: string, value: unknown): boolean {
   if (value === null || value === undefined) return false;
   const text = collapseWhitespace(snippet).toLowerCase();
@@ -79,7 +125,9 @@ function valueAppearsIn(snippet: string, value: unknown): boolean {
     if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
       return dateVariants(value).some((v) => containsToken(text, v));
     }
-    return false;
+    const aliases = CURRENCY_ALIASES[value.trim().toUpperCase()];
+    if (aliases?.some((alias) => containsWord(text, alias))) return true;
+    return tokensAppearInOrder(value, text);
   }
   if (typeof value === "number") {
     return numberVariants(value).some((v) => containsToken(text, v));

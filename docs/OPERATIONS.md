@@ -154,4 +154,4 @@ npm run build
 npm run release:check
 ```
 
-Expected: TypeScript clean; 80 Vitest tests pass; 3 Playwright tests pass; benchmark reports 97.06% field accuracy (offline) or the live OpenCode Go range (90–94%); smoke prints all five stages `done`; production build succeeds; `npm run release:check` passes.
+Expected: TypeScript clean; 84 Vitest tests pass; 3 Playwright tests pass; benchmark reports 97.06% field accuracy (offline) or the live OpenCode Go range (90–94%); smoke prints all five stages `done`; production build succeeds; `npm run release:check` passes.

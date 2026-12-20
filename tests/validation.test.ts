@@ -76,6 +76,37 @@ describe("business validation rules", () => {
     expect(isBusinessRuleValid(issues)).toBe(false);
   });
 
+  it("reconciles totals that include other charges such as stamp duty", () => {
+    const fields = baseFields([
+      field("subtotal", 480000),
+      field("tax_amount", 91200),
+      field("other_charges", 11424),
+      field("total_amount", 582624),
+    ]);
+    const issues = evaluateRules({
+      schema: invoice, fields, pages,
+      document: { id: "d", category: "invoice", categoryConfidence: 0.9 },
+      classificationAbstained: false, duplicateInvoice: null,
+    });
+    expect(issues.some((i) => i.ruleCode === "INV-TOTAL-002" && !i.passed)).toBe(false);
+    expect(isBusinessRuleValid(issues)).toBe(true);
+  });
+
+  it("still flags a total that does not reconcile even with other charges", () => {
+    const fields = baseFields([
+      field("subtotal", 480000),
+      field("tax_amount", 91200),
+      field("other_charges", 1000),
+      field("total_amount", 582624),
+    ]);
+    const issues = evaluateRules({
+      schema: invoice, fields, pages,
+      document: { id: "d", category: "invoice", categoryConfidence: 0.9 },
+      classificationAbstained: false, duplicateInvoice: null,
+    });
+    expect(issues.some((i) => i.ruleCode === "INV-TOTAL-002" && !i.passed)).toBe(true);
+  });
+
   it("flags a missing required field", () => {
     const fields = baseFields().filter((f) => f.path !== "total_amount");
     const issues = evaluateRules({
@@ -184,9 +215,10 @@ describe("evidence association", () => {
     const line2 = "Date de facture : 08/12/2026";
     const text = `${line1}\n${line2}`;
     const start2 = line1.length + 1;
+    // Span offsets are page-absolute, matching PDF.js/OCR output.
     const makeLine = (value: string, start: number, end: number) => ({
       text: value, start, end, bbox: { x: 0.1, y: 0.2, w: 0.6, h: 0.02 },
-      spans: [{ text: value, start: 0, end: value.length, bbox: { x: 0.1, y: 0.2, w: 0.6, h: 0.02 } }],
+      spans: [{ text: value, start, end, bbox: { x: 0.1, y: 0.2, w: 0.6, h: 0.02 } }],
     });
     const frenchPage: PageText = {
       ...pages[0], text,
@@ -203,6 +235,75 @@ describe("evidence association", () => {
       evidence: { snippet: line2, method: "model" },
     }, { providerIsModel: true });
     expect(date.status).toBe("supported");
+  });
+
+  it("accepts currency abbreviations and wrapped descriptions quoted across lines", () => {
+    const line1 = "Total HT : 480 000,00 DA";
+    const line2 = "Maintenance préventive imprimantes réseau ART-312 1 Forfait 60 000,00 19% 60 000,00 (Intervention T4 2026 — Site Blida)";
+    const text = `${line1}\n${line2}`;
+    const start2 = line1.length + 1;
+    const makeLine = (value: string, start: number, end: number) => ({
+      text: value, start, end, bbox: { x: 0.1, y: 0.2, w: 0.6, h: 0.02 },
+      spans: [{ text: value, start, end, bbox: { x: 0.1, y: 0.2, w: 0.6, h: 0.02 } }],
+    });
+    const algerianPage: PageText = {
+      ...pages[0], text,
+      lines: [makeLine(line1, 0, line1.length), makeLine(line2, start2, text.length)],
+    };
+
+    const currency = associateEvidence([algerianPage], {
+      path: "currency", value: "DZD",
+      evidence: { snippet: line1, method: "model" },
+    }, { providerIsModel: true });
+    expect(currency.status).toBe("supported");
+
+    const description = associateEvidence([algerianPage], {
+      path: "line_items[2].description",
+      value: "Maintenance préventive imprimantes réseau (Intervention T4 2026 — Site Blida)",
+      evidence: { snippet: line2, method: "model" },
+    }, { providerIsModel: true });
+    expect(description.status).toBe("supported");
+  });
+
+  it("highlights only the quoted region on a multi-column line", () => {
+    const label = "ARRÊTÉ LA PRÉSENTE FACTURE À LA SOMME DE :";
+    const totalLabel = "Total HT :";
+    const totalValue = "480 000,00 DA";
+    const text = `${label} ${totalLabel} ${totalValue}`;
+    const s1 = 0;
+    const s2 = s1 + label.length + 1;
+    const s3 = s2 + totalLabel.length + 1;
+    const page: PageText = {
+      ...pages[0], text,
+      lines: [{
+        text, start: 0, end: text.length, bbox: { x: 0.08, y: 0.6, w: 0.82, h: 0.013 },
+        spans: [
+          { text: label, start: s1, end: s1 + label.length, bbox: { x: 0.08, y: 0.6, w: 0.35, h: 0.013 } },
+          { text: totalLabel, start: s2, end: s2 + totalLabel.length, bbox: { x: 0.7, y: 0.6, w: 0.065, h: 0.013 } },
+          { text: totalValue, start: s3, end: s3 + totalValue.length, bbox: { x: 0.8, y: 0.6, w: 0.1, h: 0.013 } },
+        ],
+      }],
+    };
+    const snippet = `Total HT : ${totalValue}`;
+
+    // Model quotes are boxed at the quote level: right-hand columns only, not the whole line.
+    const model = associateEvidence([page], {
+      path: "subtotal", value: 480000,
+      evidence: { snippet, method: "model" },
+    }, { providerIsModel: true });
+    expect(model.status).toBe("supported");
+    expect(model.evidence?.bbox?.x).toBeGreaterThan(0.68);
+    expect((model.evidence?.bbox?.x ?? 0) + (model.evidence?.bbox?.w ?? 0)).toBeLessThan(0.92);
+    expect(model.evidence?.bbox?.w).toBeLessThan(0.25);
+
+    // Rule evidence narrows the box to focusText inside the quote.
+    const rule = associateEvidence([page], {
+      path: "subtotal", value: 480000,
+      evidence: { snippet, focusText: totalValue, method: "rule" },
+    });
+    expect(rule.status).toBe("supported");
+    expect(rule.evidence?.bbox?.x).toBeCloseTo(0.8, 2);
+    expect(rule.evidence?.bbox?.w).toBeCloseTo(0.1, 2);
   });
 
   it("does not match a number embedded inside a different value", () => {

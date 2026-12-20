@@ -253,6 +253,45 @@ export async function runExtraction(params: {
     throw err;
   }
 
+  // Live models occasionally return only header fields for a tabular invoice.
+  // When the schema declares line items and none came back, run one focused pass
+  // that asks only for the table rows, then merge those proposals in.
+  const hasObjectList = params.schema.fields.some((f) => f.type === "object_list");
+  const hasLineItems = proposal.fields.some((f) => /^line_items\[\d+\]\./.test(f.path));
+  let lineItemRetry: Record<string, unknown> | null = null;
+  if (provider.info.live && hasObjectList && !hasLineItems) {
+    const retryStart = Date.now();
+    try {
+      const retry = await provider.extract({
+        schema: params.schema,
+        documentType: params.documentType,
+        pages: params.pages,
+        fileName: params.fileName,
+        classificationConfidence: params.classificationConfidence,
+        sessionId: params.sessionId,
+        focusLineItems: true,
+      });
+      const existingPaths = new Set(proposal.fields.map((f) => f.path));
+      const extra = retry.fields.filter((f) => /^line_items\[\d+\]\./.test(f.path) && !existingPaths.has(f.path));
+      if (extra.length) {
+        proposal = {
+          ...proposal,
+          fields: [...proposal.fields, ...extra],
+          abstained: [...proposal.abstained, ...retry.abstained],
+          tokensIn: proposal.tokensIn !== undefined || retry.tokensIn !== undefined ? (proposal.tokensIn ?? 0) + (retry.tokensIn ?? 0) : undefined,
+          tokensOut: proposal.tokensOut !== undefined || retry.tokensOut !== undefined ? (proposal.tokensOut ?? 0) + (retry.tokensOut ?? 0) : undefined,
+          costUsd: proposal.costUsd !== undefined || retry.costUsd !== undefined ? (proposal.costUsd ?? 0) + (retry.costUsd ?? 0) : undefined,
+          latencyMs: proposal.latencyMs + retry.latencyMs,
+          rawResponse: `${proposal.rawResponse}\n\n/* focused line-item retry */\n${retry.rawResponse}`,
+          warnings: [...proposal.warnings, ...retry.warnings],
+        };
+      }
+      lineItemRetry = { attempted: true, fieldsAdded: extra.length, latencyMs: Date.now() - retryStart };
+    } catch (err) {
+      lineItemRetry = { attempted: true, fieldsAdded: 0, error: (err as Error).message.slice(0, 200) };
+    }
+  }
+
   const providerIsModel = provider.info.live;
   const built = buildNormalizedFields(params.schema, proposal.fields, params.pages, providerIsModel);
   const diagnostics = {
@@ -267,6 +306,7 @@ export async function runExtraction(params: {
     truncated: params.pages.reduce((sum, page) => sum + page.text.length, 0) > 60_000,
     pageCount: params.pages.length,
     inputHash: `${params.providerKey}:${params.model}:${params.schema.key}`,
+    ...(lineItemRetry ? { lineItemRetry } : {}),
   };
   const status: ExtractionPersistResult["status"] = proposal.fields.length === 0 ? "abstained" : "succeeded";
   const extractionRunId = newId("xrun");

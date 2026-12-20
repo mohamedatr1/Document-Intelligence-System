@@ -165,6 +165,7 @@ export function evaluateRules(input: ValidationInput): ValidationIssue[] {
     const total = num(fields, "total_amount");
     const subtotal = num(fields, "subtotal");
     const tax = num(fields, "tax_amount");
+    const otherCharges = num(fields, "other_charges") ?? 0;
     const currency = str(fields, "currency");
     const issueDate = date(fields, "issue_date");
     const dueDate = date(fields, "due_date");
@@ -173,14 +174,15 @@ export function evaluateRules(input: ValidationInput): ValidationIssue[] {
     if (total !== null && total <= 0) {
       issues.push({ ruleCode: "INV-TOTAL-001", severity: "error", fieldPath: "total_amount", message: "Invoice total must be greater than zero", passed: false });
     }
-    if (total !== null && subtotal !== null && tax !== null && !near(subtotal + tax, total, 0.02)) {
+    const expectedTotal = subtotal !== null && tax !== null ? subtotal + tax + otherCharges : null;
+    if (total !== null && expectedTotal !== null && !near(expectedTotal, total, 0.02)) {
       issues.push({
         ruleCode: "INV-TOTAL-002",
         severity: "error",
         fieldPath: "total_amount",
-        message: `Subtotal ${subtotal} + tax ${tax} = ${(subtotal + tax).toFixed(2)} does not equal total ${total.toFixed(2)}`,
+        message: `Subtotal ${subtotal} + tax ${tax}${otherCharges ? ` + other charges ${otherCharges}` : ""} = ${expectedTotal.toFixed(2)} does not equal total ${total.toFixed(2)}`,
         passed: false,
-        details: { subtotal, tax, total },
+        details: { subtotal, tax, otherCharges, total },
       });
     } else if (total !== null && subtotal !== null && tax === null) {
       issues.push({ ruleCode: "INV-TOTAL-003", severity: "warning", fieldPath: "tax_amount", message: "Tax amount missing; total cannot be reconciled", passed: false });

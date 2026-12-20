@@ -96,7 +96,7 @@ The database remains SQLite on local disk. For a multi-instance deployment, migr
 
 ```bash
 npm run typecheck
-npm run test            # 80 tests, 11 files
+npm run test            # 84 tests, 11 files
 npm run test:e2e        # 3 browser tests (builds first)
 npm run bench:run       # prints measured metrics, writes benchmark/runs/<id>.json
 npm run release:check

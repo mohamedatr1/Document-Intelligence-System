@@ -42,6 +42,8 @@ export type ExtractionInput = {
   sessionId?: string;
   /** Pre-computed deterministic classification confidence, used by the model prompt as context. */
   classificationConfidence?: number;
+  /** Focused retry: ask only for table line items (used when the first pass omitted them). */
+  focusLineItems?: boolean;
 };
 
 export type ProviderInfo = {
