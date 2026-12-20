@@ -3,7 +3,7 @@ import { config } from "../config";
 import { all, one, run as sqlRun, withTransaction } from "../db/client";
 import { errors } from "../errors";
 import { normalizeCurrencyValue, normalizeStringValue, parseAmount, parseDateValue } from "../extraction/normalize";
-import { evaluateRules, type FieldSnapshot } from "../validation/rules";
+import { evaluateRules, passedChecks, type FieldSnapshot } from "../validation/rules";
 import { getSchema } from "../extraction/schemas";
 import { recordAudit } from "../observability/audit";
 import { recordMetric } from "../observability/metrics";
@@ -85,7 +85,7 @@ function parseCorrectedValue(dataType: string, raw: string): { value: unknown; d
   return { value: parsed.value, display: parsed.value };
 }
 
-function recomputeValidation(orgId: string, docId: string): { errors: number; warnings: number; issues: number } {
+export function recomputeValidation(orgId: string, docId: string): { errors: number; warnings: number; issues: number } {
   const doc = getDocumentRow(orgId, docId);
   if (!doc || !doc.current_version_id) throw errors.notFound("Document not found");
   const run = latestRun(orgId, docId);
@@ -113,18 +113,21 @@ function recomputeValidation(orgId: string, docId: string): { errors: number; wa
     ? findDuplicateInvoiceForReview(orgId, doc.id, snapshots)
     : null;
 
-  const issues = evaluateRules({
+  const ruleInput = {
     schema,
     fields: snapshots,
     pages,
     document: { id: doc.id, category: doc.category, categoryConfidence: doc.category_confidence },
     classificationAbstained: !schema,
     duplicateInvoice: duplicate,
-  });
+  };
+  const issues = evaluateRules(ruleInput);
+  const failedCodes = new Set(issues.filter((i) => !i.passed).map((i) => i.ruleCode));
+  const passed = passedChecks(ruleInput).filter((p) => !failedCodes.has(p.ruleCode));
 
   withTransaction(() => {
     sqlRun("DELETE FROM validation_results WHERE pipeline_run_id = ?", run.id);
-    for (const issue of issues) {
+    for (const issue of [...issues, ...passed]) {
       sqlRun(
         `INSERT INTO validation_results (id, org_id, document_id, document_version_id, pipeline_run_id, rule_code, severity, field_path, message, passed, details_json, created_at)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,

@@ -6,7 +6,7 @@ import { inspectDocument } from "../documents/inspect";
 import { getSchema } from "../extraction/schemas";
 import { runExtraction } from "../extraction/engine";
 import { getProvider } from "../extraction/providers/registry";
-import { evaluateRules, type FieldSnapshot, type ValidationIssue } from "../validation/rules";
+import { evaluateRules, passedChecks, type FieldSnapshot, type ValidationIssue } from "../validation/rules";
 import { readBlob, putBlob, releaseBlob } from "../storage/blob-store";
 import { recordMetric } from "../observability/metrics";
 import { recordAudit } from "../observability/audit";
@@ -264,14 +264,15 @@ export async function stageValidate(runRow: RunRow): Promise<StageResult> {
   const classification = safeJsonParse<ClassificationResult | null>(runRow.classification_json, null);
   const duplicateInvoice = schema?.documentType === "invoice" ? findDuplicateInvoice(runRow.org_id, doc.id, fields) : null;
 
-  const issues: ValidationIssue[] = evaluateRules({
+  const ruleInput = {
     schema,
     fields,
     pages,
     document: { id: doc.id, category: doc.category, categoryConfidence: doc.category_confidence },
     classificationAbstained: classification?.abstained ?? true,
     duplicateInvoice,
-  });
+  };
+  const issues: ValidationIssue[] = evaluateRules(ruleInput);
 
   if (!schema) {
     const idx = issues.findIndex((i) => i.ruleCode === "DOC-EXTRACT-001");
@@ -279,12 +280,14 @@ export async function stageValidate(runRow: RunRow): Promise<StageResult> {
   }
 
   const failed = issues.filter((i) => !i.passed);
+  const failedCodes = new Set(failed.map((i) => i.ruleCode));
+  const passed = passedChecks(ruleInput).filter((p) => !failedCodes.has(p.ruleCode));
   const errorsCount = failed.filter((i) => i.severity === "error").length;
   const warningsCount = failed.filter((i) => i.severity === "warning").length;
 
   withTransaction(() => {
     run("DELETE FROM validation_results WHERE pipeline_run_id = ?", runRow.id);
-    for (const issue of issues) {
+    for (const issue of [...issues, ...passed]) {
       run(
         `INSERT INTO validation_results (id, org_id, document_id, document_version_id, pipeline_run_id, rule_code, severity, field_path, message, passed, details_json, created_at)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,

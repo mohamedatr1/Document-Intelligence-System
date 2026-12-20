@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateRules, isBusinessRuleValid, type FieldSnapshot } from "@/lib/validation/rules";
+import { evaluateRules, isBusinessRuleValid, passedChecks, type FieldSnapshot } from "@/lib/validation/rules";
 import { getSchema } from "@/lib/extraction/schemas";
 import type { PageText } from "@/lib/documents/layout";
 import { scanForPromptInjection } from "@/lib/security/injection";
@@ -62,6 +62,23 @@ describe("business validation rules", () => {
       duplicateInvoice: null,
     });
     expect(isBusinessRuleValid(issues)).toBe(true);
+  });
+
+  it("records passed checks for a clean invoice without contradicting failed rules", () => {
+    const input = {
+      schema: invoice, fields: baseFields(), pages,
+      document: { id: "d", category: "invoice", categoryConfidence: 0.9 },
+      classificationAbstained: false, duplicateInvoice: null,
+    };
+    const passes = passedChecks(input);
+    const codes = passes.map((p) => p.ruleCode);
+    expect(passes.length).toBeGreaterThanOrEqual(5);
+    expect(passes.every((p) => p.passed)).toBe(true);
+    expect(codes).toContain("INV-TOTAL-002");
+    expect(codes).toContain("DOC-EVID-001");
+    expect(codes).toContain("INV-CUR-001");
+    const failedCodes = new Set(evaluateRules(input).filter((i) => !i.passed).map((i) => i.ruleCode));
+    expect(passes.some((p) => failedCodes.has(p.ruleCode))).toBe(false);
   });
 
   it("detects a total that does not reconcile", () => {

@@ -283,6 +283,116 @@ export function evaluateRules(input: ValidationInput): ValidationIssue[] {
   return issues;
 }
 
+/**
+ * Positive counterparts of the checks in evaluateRules, persisted with passed = 1 so the
+ * Validation tab can show what was verified (not only what failed). A clean invoice would
+ * otherwise store zero rows and read as if validation never ran.
+ */
+export function passedChecks(input: ValidationInput): ValidationIssue[] {
+  const out: ValidationIssue[] = [];
+  const { schema, fields, pages } = input;
+  const ok = (ruleCode: string, message: string) => {
+    out.push({ ruleCode, severity: "info", message, passed: true });
+  };
+
+  if (schema) {
+    ok("DOC-CLASS-001", `Document classified as ${schema.documentType} (schema ${schema.key})`);
+    const required = requiredFieldKeys(schema);
+    const missing = required.filter(
+      (path) => !fields.some((f) => f.path === path && f.normalizedValue !== null && f.normalizedValue !== undefined),
+    );
+    if (!missing.length) ok("DOC-REQ-001", `All ${required.length} required document fields were extracted`);
+  }
+
+  const autoFields = fields.filter((f) => f.method !== "human");
+  if (autoFields.length) {
+    if (!autoFields.some((f) => f.validationStatus === "invalid")) {
+      ok("DOC-STRUCT-001", `All ${autoFields.length} extracted values matched their declared schema type`);
+    }
+    if (!autoFields.some((f) => f.evidenceStatus !== "supported")) {
+      ok("DOC-EVID-001", `All ${autoFields.length} extracted fields are backed by verified source quotes`);
+    }
+  }
+
+  if (schema?.documentType === "invoice") {
+    const total = num(fields, "total_amount");
+    const subtotal = num(fields, "subtotal");
+    const tax = num(fields, "tax_amount");
+    const otherCharges = num(fields, "other_charges") ?? 0;
+    const currency = str(fields, "currency");
+    const issueDate = date(fields, "issue_date");
+    const dueDate = date(fields, "due_date");
+
+    if (total !== null && total > 0) ok("INV-TOTAL-001", "Invoice total is greater than zero");
+    if (total !== null && subtotal !== null && tax !== null) {
+      const expected = subtotal + tax + otherCharges;
+      if (near(expected, total, 0.02)) {
+        ok("INV-TOTAL-002", `Totals reconcile: ${subtotal} + tax ${tax}${otherCharges ? ` + other charges ${otherCharges}` : ""} = ${total.toFixed(2)}`);
+      }
+    }
+    const lineAmounts = fields.filter((f) => /^line_items\[\d+\]\.amount$/.test(f.path) && typeof f.normalizedValue === "number");
+    if (lineAmounts.length && subtotal !== null) {
+      const sum = lineAmounts.reduce((acc, f) => acc + (f.normalizedValue as number), 0);
+      if (near(sum, subtotal, Math.max(1, subtotal * 0.01))) {
+        ok("INV-SUM-001", `Line item amounts sum to the subtotal (${sum.toFixed(2)})`);
+      }
+    }
+    let checkedLines = 0;
+    let reconciledLines = 0;
+    for (const line of fields.filter((f) => /^line_items\[\d+\]\.amount$/.test(f.path))) {
+      const idx = /\[(\d+)\]/.exec(line.path)?.[1];
+      const qty = num(fields, `line_items[${idx}].quantity`);
+      const unit = num(fields, `line_items[${idx}].unit_price`);
+      const amount = line.normalizedValue;
+      if (qty !== null && unit !== null && typeof amount === "number") {
+        checkedLines++;
+        if (near(qty * unit, amount, 0.02)) reconciledLines++;
+      }
+    }
+    if (checkedLines > 0 && reconciledLines === checkedLines) {
+      ok("INV-LINE-001", `Every line item reconciles: quantity × unit price = amount (${checkedLines} rows)`);
+    }
+    if (issueDate && dueDate && dueDate.getTime() >= issueDate.getTime()) {
+      ok("INV-DATE-001", "Due date is not earlier than the issue date");
+    }
+    if (issueDate) {
+      const time = issueDate.getTime();
+      if (time <= Date.now() + 2 * 24 * 3600 * 1000 && time >= new Date("2000-01-01T00:00:00Z").getTime()) {
+        ok("INV-DATE-002", "Issue date is a plausible calendar date");
+      }
+    }
+    if (currency) ok("INV-CUR-001", `Currency is present (${currency})`);
+    if (!input.duplicateInvoice) ok("INV-DUP-001", "No duplicate invoice detected for this supplier");
+  }
+
+  if (schema?.documentType === "contract") {
+    const effective = date(fields, "effective_date");
+    const expiry = date(fields, "expiry_date");
+    if (effective && expiry && expiry.getTime() > effective.getTime()) {
+      ok("CTR-DATE-001", "Expiry date is after the effective date");
+    }
+  }
+
+  if (schema && fields.length > 0) {
+    ok("DOC-EXTRACT-001", `Extraction produced ${fields.length} fields`);
+  }
+
+  if (schema) {
+    const ocrPages = pages.filter((p) => p.source === "ocr");
+    if (ocrPages.length && !ocrPages.some((p) => (p.confidence ?? 100) < 60)) {
+      ok("OCR-001", `OCR confidence is sufficient on all ${ocrPages.length} scanned page(s)`);
+    }
+    const injection = scanForPromptInjection(pages);
+    if (!injection.length) ok("SEC-INJECT-001", "No prompt-injection patterns detected in the document text");
+    const text = pages.map((p) => collapseWhitespace(p.text)).join(" ");
+    const forced = /approved\s+automatically|no\s+review\s+(is\s+)?required|pre-?approved/i.test(text);
+    if (schema.documentType === "invoice" && num(fields, "total_amount") !== null && !forced) {
+      ok("SEC-001", "Document text does not claim that review is unnecessary");
+    }
+  }
+  return out;
+}
+
 export function isBusinessRuleValid(issues: ValidationIssue[]): boolean {
   return !issues.some((i) => !i.passed && i.severity === "error");
 }

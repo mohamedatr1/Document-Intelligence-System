@@ -17,7 +17,7 @@ Key measured results (synthetic dataset, offline provider):
 - **99.58%** evidence support; **0%** unsupported extractions presented.
 - **100%** of expected business-rule failures detected.
 - **0** processing failures; median 341 ms, p95 3.3 s per document.
-- **84** Vitest tests and **3** Playwright tests pass; production build succeeds.
+- **85** Vitest tests and **3** Playwright tests pass; production build succeeds.
 
 The system is **production-hardened for single-node deployment and portfolio presentation**, not claimed multi-node production scale. Documented gaps: SQLite/`node:sqlite` (experimental), local filesystem storage, no SSO/SCIM or external PKI, a rule extractor whose accuracy is only established on a synthetic dataset, and variable live-model line-item recall. AES-256-GCM blob encryption, TOTP MFA, scoped API keys and HMAC-signed approvals are implemented; live extraction was verified against OpenCode Go.
 
@@ -175,7 +175,7 @@ Findings: no critical vulnerability was found in the implemented controls. Resid
 
 ## 14. Automated test results
 
-Command: `npm run test` → **11 files, 84 tests passed** (rerun 2026-12-20). Coverage includes normalisation, classification/abstention, schema strictness, business rules, evidence verification, injection screening, upload security, OCR (real Tesseract), pipeline integration, tenant isolation, review/approval, queue recovery/retry/dead-letter/cancellation, stale-lease and cancel-then-reclaim races, atomic approval, identity lifecycle and API-key scopes.
+Command: `npm run test` → **11 files, 85 tests passed** (rerun 2026-12-20). Coverage includes normalisation, classification/abstention, schema strictness, business rules, evidence verification, injection screening, upload security, OCR (real Tesseract), pipeline integration, tenant isolation, review/approval, queue recovery/retry/dead-letter/cancellation, stale-lease and cancel-then-reclaim races, atomic approval, identity lifecycle and API-key scopes.
 
 Command: `npm run test:e2e` → **3 Chromium tests passed** (production build; rerun 2026-12-11 on a loaded workstation took ~4.5 min including server start — E2E timeouts were raised to 600 s for slow machines, assertions unchanged): upload → auto-refresh → page image → evidence → field approval → blocked document approval → note in audit trail → cross-tenant 404; malicious upload rejection; mobile layout and navigation.
 
@@ -250,7 +250,7 @@ npm run build
 Observed outcomes in this workspace:
 
 - `typecheck`: exit 0, no diagnostics.
-- `test`: 84 passed (11 files; rerun 2026-12-20).
+- `test`: 85 passed (11 files; rerun 2026-12-20).
 - `test:e2e`: 3 passed (Chromium).
 - `bench:run`: 17 cases, 97.06% field accuracy, report at `benchmark/runs/eval_8f437af06b7c5eb743ffae5d.json`.
 - `smoke`: five stages `done`, 22 fields, all evidence supported.
