@@ -178,4 +178,46 @@ describe("evidence association", () => {
     expect(result.evidence?.verified).toBe(false);
     expect(result.evidence?.bbox).toBeNull();
   });
+
+  it("accepts French-formatted amounts and dates when verifying the quote", () => {
+    const line1 = "Total TTC : 31 968,00 EUR";
+    const line2 = "Date de facture : 08/12/2026";
+    const text = `${line1}\n${line2}`;
+    const start2 = line1.length + 1;
+    const makeLine = (value: string, start: number, end: number) => ({
+      text: value, start, end, bbox: { x: 0.1, y: 0.2, w: 0.6, h: 0.02 },
+      spans: [{ text: value, start: 0, end: value.length, bbox: { x: 0.1, y: 0.2, w: 0.6, h: 0.02 } }],
+    });
+    const frenchPage: PageText = {
+      ...pages[0], text,
+      lines: [makeLine(line1, 0, line1.length), makeLine(line2, start2, text.length)],
+    };
+    const total = associateEvidence([frenchPage], {
+      path: "total_amount", value: 31968,
+      evidence: { snippet: line1, focusText: "31 968,00 EUR", method: "model" },
+    }, { providerIsModel: true });
+    expect(total.status).toBe("supported");
+
+    const date = associateEvidence([frenchPage], {
+      path: "issue_date", value: "2026-12-08",
+      evidence: { snippet: line2, method: "model" },
+    }, { providerIsModel: true });
+    expect(date.status).toBe("supported");
+  });
+
+  it("does not match a number embedded inside a different value", () => {
+    const text = "Subtotal: 1480.00 EUR";
+    const partialPage: PageText = {
+      ...pages[0], text,
+      lines: [{
+        text, start: 0, end: text.length, bbox: { x: 0.1, y: 0.2, w: 0.5, h: 0.02 },
+        spans: [{ text, start: 0, end: text.length, bbox: { x: 0.1, y: 0.2, w: 0.5, h: 0.02 } }],
+      }],
+    };
+    const result = associateEvidence([partialPage], {
+      path: "total_amount", value: 480,
+      evidence: { snippet: text, method: "model" },
+    }, { providerIsModel: true });
+    expect(result.status).toBe("weak");
+  });
 });

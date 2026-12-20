@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import { requirePageUser } from "@/lib/auth/page-auth";
 import { roleAtLeast } from "@/lib/auth/session";
 import { listDocuments } from "@/lib/documents/queries";
@@ -10,6 +11,8 @@ export default async function UploadPage() {
   const user = await requirePageUser();
   const recent = listDocuments(user.orgId, { limit: 100 });
   const canUpload = roleAtLeast(user.role, "reviewer");
+  const requestHeaders = await headers();
+  const origin = `${requestHeaders.get("x-forwarded-proto") ?? "http"}://${requestHeaders.get("host") ?? "localhost:3000"}`;
 
   return (
     <>
@@ -47,7 +50,7 @@ export default async function UploadPage() {
           <Card>
             <h2 className="section-title mb-2">API ingestion</h2>
             <p className="text-[0.78rem] text-ink-500">Create an API key in Settings. Keys are shown once and stored only as SHA-256 hashes.</p>
-            <pre className="mt-2 overflow-x-auto rounded-md bg-ink-900 p-3 text-[0.7rem] leading-relaxed text-ink-100">{`curl -X POST http://localhost:3000/api/v1/documents \\
+            <pre className="mt-2 overflow-x-auto rounded-md bg-ink-900 p-3 text-[0.7rem] leading-relaxed text-ink-100">{`curl -X POST ${origin}/api/v1/documents \\
   -H "Authorization: Bearer di_..." \\
   -H "X-Filename: invoice-001.pdf" \\
   -H "Content-Type: application/pdf" \\

@@ -28,15 +28,61 @@ function valueLooksGarbled(value: unknown): boolean {
   return alnum / trimmed.length < 0.8;
 }
 
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Number spellings used across locales: 10200, 10,200.00, 10 200,00, 10.200,00, … */
+function numberVariants(value: number): string[] {
+  const sign = value < 0 ? "-" : "";
+  const abs = Math.abs(value);
+  const fixed = abs.toFixed(2);
+  const [intPart, decPart] = fixed.split(".");
+  const grouped = (sep: string) => intPart.replace(/\B(?=(\d{3})+(?!\d))/g, sep);
+  const integer = abs % 1 === 0;
+  const variants = new Set<string>();
+  for (const int of new Set([intPart, grouped(" "), grouped(","), grouped(".")])) {
+    variants.add(`${sign}${int}`);
+    if (integer) variants.add(`${sign}${int}.00`);
+    variants.add(`${sign}${int}.${decPart}`);
+    variants.add(`${sign}${int},${decPart}`);
+    if (integer) variants.add(`${sign}${int},00`);
+  }
+  return [...variants];
+}
+
+/** ISO date (normalised) vs. the day-first spellings common in European documents. */
+function dateVariants(value: string): string[] {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return [value];
+  const [, year, month, day] = match;
+  const short = (n: string) => n.replace(/^0/, "");
+  const out = new Set([value, `${year}/${month}/${day}`]);
+  for (const sep of ["/", "-", "."]) {
+    out.add(`${day}${sep}${month}${sep}${year}`);
+    out.add(`${short(day)}${sep}${short(month)}${sep}${year}`);
+  }
+  return [...out];
+}
+
+function containsToken(text: string, variant: string): boolean {
+  // Digit boundaries stop "480" from matching inside "1480" or "4800".
+  return new RegExp(`(?<![\\d])${escapeRegex(variant.toLowerCase())}(?![\\d])`).test(text);
+}
+
 function valueAppearsIn(snippet: string, value: unknown): boolean {
   if (value === null || value === undefined) return false;
   const text = collapseWhitespace(snippet).toLowerCase();
   if (typeof value === "string") {
-    return text.includes(collapseWhitespace(value).toLowerCase());
+    const collapsed = collapseWhitespace(value).toLowerCase();
+    if (text.includes(collapsed)) return true;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      return dateVariants(value).some((v) => containsToken(text, v));
+    }
+    return false;
   }
   if (typeof value === "number") {
-    const variants = [String(value), value.toFixed(2), value.toLocaleString("en-US", { minimumFractionDigits: 2 })];
-    return variants.some((v) => text.includes(v.toLowerCase()));
+    return numberVariants(value).some((v) => containsToken(text, v));
   }
   return false;
 }

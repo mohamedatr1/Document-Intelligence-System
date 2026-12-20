@@ -1,7 +1,7 @@
 # Summary of work
 
 **Project:** Document Intelligence System — enterprise document processing, extraction and verification platform.
-**Delivered:** a running application, a real processing pipeline, a review/approval workflow, a reproducible benchmark, 81 automated tests (78 Vitest + 3 Playwright), and full documentation.
+**Delivered:** a running application, a real processing pipeline, a review/approval workflow, a reproducible benchmark, 83 automated tests (80 Vitest + 3 Playwright), and full documentation.
 **Date:** 2026-12-01 · **Environment:** Windows, Node.js 24.14.1, npm 11.11.0, no external database or model credentials.
 
 This file records what was built, the procedures followed, the problems found and fixed, the measured results, and the honest limits.
@@ -17,7 +17,7 @@ This file records what was built, the procedures followed, the problems found an
 - **Evidence-first data model**: every field links to a page, quote and bounding box; unsupported quotes are blocked from approval.
 - **Human workflow**: field approve/correct/reject, document approval gate, immutable approval snapshot hash, reopen, notes, full audit trail.
 - **Evaluation**: 17-case synthetic dataset with authored ground truth, executed benchmark, stored reports, per-case comparisons.
-- **Tests**: 78 Vitest tests (11 files) and 3 Playwright Chromium E2E tests.
+- **Tests**: 80 Vitest tests (11 files) and 3 Playwright Chromium E2E tests.
 - **Docs**: README, architecture, ADRs, security/threat model, evaluation, operations runbook, engineering report, this summary.
 
 ## 2. Procedure, phase by phase
@@ -101,7 +101,7 @@ The extractor was improved only with layout-generic logic (column geometry, mult
 ### Phase 9 — Final verification
 
 - `npm run typecheck` clean.
-- `npm run test`: 78 passed (11 files; rerun 2026-12-11).
+- `npm run test`: 80 passed (11 files; rerun 2026-12-20).
 - `npm run test:e2e`: 3 passed (production build).
 - `npm run bench:run`: 17 cases, metrics below.
 - `npm run build`: success.
@@ -188,7 +188,7 @@ npm run build
 | Failures diagnosable/recoverable | ✅ | attempts, dead-letter, errors, reclaim |
 | Async state reliable | ✅ | lease/recovery/retry tests |
 | Cross-tenant access prevented | ✅ | API 404s + browser test |
-| Automated tests execute | ✅ | 78 + 3 |
+| Automated tests execute | ✅ | 80 + 3 |
 | Evaluation dataset/method available | ✅ | `benchmark/`, `docs/EVALUATION.md` |
 | Benchmark reflects executed runs | ✅ | stored reports, reproducible |
 | Operational documentation | ✅ | README, ARCHITECTURE, OPERATIONS, SECURITY |
