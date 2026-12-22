@@ -7,7 +7,8 @@ import { parseDelimited, parseLocalizedNumber } from "@/lib/documents/delimited"
 import { DOCX_MIME, XLSX_MIME } from "@/lib/documents/office";
 import { buildApprovedFieldsCsv, csvEscape } from "@/lib/export/csv";
 import { all, one } from "@/lib/db/client";
-import { ingestBytes, setup, type TestOrg } from "./helpers";
+import { ingestBytes, setup, userFor, type TestOrg } from "./helpers";
+import { approvalReadiness, approveDocument } from "@/lib/documents/review-service";
 
 let org: TestOrg;
 beforeAll(async () => {
@@ -186,6 +187,19 @@ describe("DOCX, XLSX and CSV support", () => {
     expect(pages[0].text).toContain("Prestation | 1.234,56");
     const fields = await all<{ id: string }>("SELECT id FROM extracted_fields WHERE pipeline_run_id = ?", result.pipelineRunId);
     expect(fields).toHaveLength(0);
+    const reviewer = await userFor("reviewer@northwind.test");
+    const readiness = await approvalReadiness(org.orgId, result.documentId);
+    expect(readiness.requiredTotal).toBe(0);
+    expect(readiness.ready).toBe(true);
+    const approval = await approveDocument({
+      orgId: org.orgId,
+      user: reviewer,
+      docId: result.documentId,
+      note: "Reviewed tabular data as document-level approval",
+    });
+    expect(approval.snapshotHash).toMatch(/^[a-f0-9]{64}$/);
+    const approvedDoc = await one<{ status: string }>("SELECT status FROM documents WHERE id = ?", result.documentId);
+    expect(approvedDoc?.status).toBe("approved");
   }, 300_000);
 
   it("runs DOCX end-to-end through text extraction, classification and review", async () => {

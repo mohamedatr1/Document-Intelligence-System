@@ -192,7 +192,13 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
             <StatusBadge status={docStatus} />
           </div>
           <div className="mt-3">
-            <ProgressBar label="Required fields approved" value={readiness.requiredApproved} max={readiness.requiredTotal || 1} />
+            {readiness.requiredTotal > 0 ? (
+              <ProgressBar label="Required fields approved" value={readiness.requiredApproved} max={readiness.requiredTotal} />
+            ) : (
+              <p className="text-[0.76rem] text-ink-500">
+                No required fields for this category. Approval uses the document-level review and validation checks above.
+              </p>
+            )}
           </div>
           {readiness.blockers.length ? (
             <details className="mt-2">

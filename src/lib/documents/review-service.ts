@@ -4,7 +4,7 @@ import { all, one, run as sqlRun, withTransaction } from "../db/client";
 import { errors } from "../errors";
 import { normalizeCurrencyValue, normalizeStringValue, parseAmount, parseDateValue } from "../extraction/normalize";
 import { evaluateRules, passedChecks, type FieldSnapshot } from "../validation/rules";
-import { getSchema } from "../extraction/schemas";
+import { allFieldDefs, getSchema } from "../extraction/schemas";
 import { recordAudit } from "../observability/audit";
 import { recordMetric } from "../observability/metrics";
 import { newId, nowIso, safeJsonParse, sha256Hex } from "../util";
@@ -299,6 +299,11 @@ export async function approvalReadiness(orgId: string, docId: string): Promise<A
 
   const required = resolved.filter((f) => f.is_required);
   const requiredApproved = required.filter((f) => f.status === "approved");
+  const schema = run.schema_key ? getSchema(run.schema_key) : undefined;
+  const schemaRequiredCount = schema ? allFieldDefs(schema).filter((field) => field.required).length : 0;
+  if (schema && schemaRequiredCount > 0 && required.length === 0) {
+    blockers.push("Required schema fields were not extracted; reprocess or correct the document manually");
+  }
   for (const f of required) {
     if (f.status !== "approved") blockers.push(`Required field "${f.label}" is ${f.status.replace("_", " ")}`);
     if (f.currentValue === null || f.currentValue === undefined) blockers.push(`Required field "${f.label}" has no value`);
@@ -313,8 +318,13 @@ export async function approvalReadiness(orgId: string, docId: string): Promise<A
   for (const v of openErrors) blockers.push(`${v.rule_code}: ${v.message}`);
   warnings.push(...validations.filter((v) => v.passed === 0 && v.severity === "warning").map((v) => `${v.rule_code}: ${v.message}`));
 
+  // Categories whose schema intentionally has no required fields (generic) or is a parsed
+  // tabular document can be approved at document level once the reviewer resolves all blockers.
+  const noRequiredFieldApprovalAllowed = schema
+    ? schemaRequiredCount === 0
+    : doc.category === "tabular";
   return {
-    ready: blockers.length === 0 && required.length > 0,
+    ready: blockers.length === 0 && (required.length > 0 || noRequiredFieldApprovalAllowed),
     blockers,
     warnings,
     requiredTotal: required.length,

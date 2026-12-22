@@ -43,7 +43,8 @@ export default async function DocumentPage(props: {
 
   const uploader = await one<{ name: string }>("SELECT name FROM users WHERE id = ?", doc.created_by);
   const approver = doc.approved_by ? await one<{ name: string }>("SELECT name FROM users WHERE id = ?", doc.approved_by) : undefined;
-  const classification = run?.classification_json ? safeJsonParse<{ confidence?: number; abstained?: boolean; candidates?: { category: string; score: number; evidence: string[] }[] }>(run.classification_json, {}) : null;
+  const classification = run?.classification_json ? safeJsonParse<{ confidence?: number; abstained?: boolean; requestedCategory?: string | null; candidates?: { category: string; score: number; evidence: string[] }[] }>(run.classification_json, {}) : null;
+  const manualCategory = Boolean(classification?.requestedCategory && classification.requestedCategory === doc.category);
   const latestApproval = approvals.find((a) => !a.revoked_at);
   const failedValidations = validations.filter((v) => !v.passed);
   const passedValidations = validations.filter((v) => v.passed);
@@ -76,7 +77,7 @@ export default async function DocumentPage(props: {
         <div className="card p-3">
           <p className="text-[0.66rem] uppercase tracking-wider text-ink-400">Classification</p>
           <p className="mt-1 text-[0.9rem] font-medium capitalize">{doc.category ?? "unknown"}</p>
-          <p className="text-[0.72rem] text-ink-500">{doc.category_confidence !== null ? `confidence ${formatPercent(doc.category_confidence, 0)}` : "classifier abstained"}</p>
+          <p className="text-[0.72rem] text-ink-500">{manualCategory ? "manually assigned on reprocess" : doc.category_confidence !== null ? `confidence ${formatPercent(doc.category_confidence, 0)}` : "classifier abstained"}</p>
         </div>
         <div className="card p-3">
           <p className="text-[0.66rem] uppercase tracking-wider text-ink-400">Version</p>
