@@ -110,6 +110,7 @@ Current results (actual executed runs, synthetic dataset, offline provider): fie
 | [docs/VERCEL_DEPLOYMENT.md](docs/VERCEL_DEPLOYMENT.md) | Vercel architecture, environment variables, domain DNS, queue/cron setup, limits |
 | [docs/BACKUP_RECOVERY.md](docs/BACKUP_RECOVERY.md) | Tested PostgreSQL/Vercel Blob backup and restore runbook + key escrow checklist |
 | [docs/OCR_QUALITY.md](docs/OCR_QUALITY.md) | Synthetic OCR measurements, limitations and real-client-scan evaluation procedure |
+| [docs/SECURITY_REVIEW_2026-12-22.md](docs/SECURITY_REVIEW_2026-12-22.md) | Security review findings, fixes and residual external items |
 | [docs/MONITORING.md](docs/MONITORING.md) | Health probes, alert signals, cost/usage monitoring and load-test baseline |
 | [Privacy](/privacy) · [Terms](/terms) · [Data retention](/data-retention) · [DPA](/dpa) | Client-facing legal and retention templates |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Runbook: recovery, worker separation, retention, scaling limits |
