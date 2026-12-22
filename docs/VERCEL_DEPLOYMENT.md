@@ -32,6 +32,12 @@ This application runs as a Vercel-native deployment:
 - **Legal pages**: `/privacy`, `/terms`, `/data-retention`, `/dpa` (templates requiring legal
   entity details and counsel review before commercial launch).
 - **OCR**: Tesseract.js runs in the function with bundled `assets/tessdata/eng.traineddata`.
+- **Structured formats**: DOCX paragraphs/tables and XLSX cells are parsed directly from
+  Office XML via JSZip/XML parsing (no LibreOffice, no OCR). CSV/TSV supports comma, semicolon,
+  tab and pipe delimiters, quoted fields/newlines, UTF-8/UTF-16, Windows-1256 (Arabic) and
+  Windows-1252 (French), localized decimal/thousands separators, and classification as
+  `tabular` (never assumed to be an invoice). CSV exports neutralise `=`, `+`, `-` and `@`
+  formula injection. Limits: 2,000 rows and 200 columns by default (`DOC_INTEL_MAX_TABULAR_*`).
 
 ## Required configuration
 
@@ -119,6 +125,9 @@ The test runner forces `DOC_INTEL_BLOB_DRIVER=local`, `DOC_INTEL_QUEUE_MODE=inli
 - Do not replace the root Zoho MX records with Resend receiving MX records; disable Resend
   receiving at the root domain and verify only sending (DKIM/SPF) if Resend marks the domain
   pending because of the receiving MX record.
+- Legacy binary formats `.doc`, `.xls` and arbitrary ZIP archives are not parsed directly; convert
+  them to `.docx`, `.xlsx` or PDF first. The supported upload set is PDF, PNG, JPEG, DOCX, XLSX,
+  CSV, TSV, TXT, Markdown and JSON.
 - `npm run backup` / `verify-backup.ts` remain local SQLite-era utilities and are not part of
   the Vercel backup path. Use Neon backups/point-in-time recovery and Vercel Blob's
   durability; periodically test restore procedures.

@@ -27,7 +27,7 @@ export type WorkspaceField = {
   correctedBy: string | null;
 };
 
-export type WorkspacePage = { pageNo: number; width: number; height: number; textSource: string; ocrConfidence: number | null };
+export type WorkspacePage = { pageNo: number; width: number; height: number; textSource: string; ocrConfidence: number | null; text: string; hasImage: boolean };
 
 type Props = {
   docId: string;
@@ -139,23 +139,32 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
 
         <div className="max-h-[72vh] overflow-auto bg-[#e9e8e3] p-4" tabIndex={0} aria-label="Scrollable document pages">
           {page ? (
-            <div className="mx-auto doc-page relative bg-white" style={{ width: `${zoom * 100}%`, maxWidth: zoom <= 1 ? "100%" : "none" }}>
-              {evidenceBoxes.map((box, i) => (
-                <span
-                  key={`${box.label}-${i}`}
-                  className="pointer-events-none absolute rounded-[2px] border-2 border-[#1f6f5c] bg-[#1f6f5c]/15"
-                  style={{ left: `${(box.bbox!.x) * 100}%`, top: `${(box.bbox!.y) * 100}%`, width: `${box.bbox!.w * 100}%`, height: `${box.bbox!.h * 100}%` }}
-                  title={box.label}
+            page.hasImage ? (
+              <div className="mx-auto doc-page relative bg-white" style={{ width: `${zoom * 100}%`, maxWidth: zoom <= 1 ? "100%" : "none" }}>
+                {evidenceBoxes.map((box, i) => (
+                  <span
+                    key={`${box.label}-${i}`}
+                    className="pointer-events-none absolute rounded-[2px] border-2 border-[#1f6f5c] bg-[#1f6f5c]/15"
+                    style={{ left: `${(box.bbox!.x) * 100}%`, top: `${(box.bbox!.y) * 100}%`, width: `${box.bbox!.w * 100}%`, height: `${box.bbox!.h * 100}%` }}
+                    title={box.label}
+                  />
+                ))}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={`/api/documents/${docId}/pages/${page.pageNo}/image?v=${versionId}`}
+                  alt={`Page ${page.pageNo} of the document`}
+                  className="block h-auto w-full select-none"
+                  draggable={false}
                 />
-              ))}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={`/api/documents/${docId}/pages/${page.pageNo}/image?v=${versionId}`}
-                alt={`Page ${page.pageNo} of the document`}
-                className="block h-auto w-full select-none"
-                draggable={false}
-              />
-            </div>
+              </div>
+            ) : (
+              <div className="mx-auto w-full max-w-4xl rounded-md border border-ink-200 bg-white p-4">
+                <p className="mb-2 text-[0.7rem] font-semibold uppercase tracking-wider text-ink-400">
+                  {page.textSource === "tabular" ? "Parsed table preview" : "Extracted text preview"}
+                </p>
+                <pre className="whitespace-pre-wrap break-words font-mono text-[0.78rem] leading-relaxed text-ink-800">{page.text || "No text was extracted from this page."}</pre>
+              </div>
+            )
           ) : (
             <p className="p-8 text-center text-[0.85rem] text-ink-500">No rendered pages are available for this version.</p>
           )}
@@ -163,7 +172,7 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-100 px-3 py-2 text-[0.72rem] text-ink-500">
           <span>
-            {page ? `${page.textSource === "ocr" ? "OCR text layer" : page.textSource === "pdf_text" ? "Digital text layer" : "No text layer"}${page.ocrConfidence !== null ? ` · OCR confidence ${Math.round(page.ocrConfidence)}%` : ""}` : "—"}
+            {page ? `${page.textSource === "ocr" ? "OCR text layer" : page.textSource === "pdf_text" ? "Digital text layer" : page.textSource === "tabular" ? "Tabular data (direct parse)" : "No text layer"}${page.ocrConfidence !== null ? ` · OCR confidence ${Math.round(page.ocrConfidence)}%` : ""}` : "—"}
           </span>
           <Link className="font-semibold text-accent hover:underline" href={`/api/documents/${docId}/file?v=${versionId}`} target="_blank" rel="noreferrer">
             Open original file

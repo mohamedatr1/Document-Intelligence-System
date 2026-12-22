@@ -37,8 +37,9 @@ export default async function UploadPage() {
           <Card>
             <h2 className="section-title mb-2">What is enforced</h2>
             <ul className="space-y-2 text-[0.8rem] text-ink-600">
-              <li>• MIME type is sniffed from bytes; declared types must match.</li>
-              <li>• PDFs are parsed, page-counted and rejected if encrypted or corrupt.</li>
+              <li>• MIME type is sniffed from bytes; PDF, PNG, JPEG, DOCX, XLSX, CSV, TSV, TXT, MD and JSON are supported.</li>
+              <li>• DOCX and XLSX text/tables are extracted directly from the Office XML; CSV/TSV is parsed as tabular rows without OCR.</li>
+              <li>• PDFs are parsed and page-counted; PDF, DOCX and XLSX are rejected if corrupt or encrypted.</li>
               <li>• Images are decoded and bounded by a pixel budget.</li>
               <li>• SHA-256 content hashing deduplicates identical uploads.</li>
               <li>• Files are stored outside the web root under hashed names.</li>

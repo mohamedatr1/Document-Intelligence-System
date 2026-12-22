@@ -39,7 +39,7 @@ export function UploadForm({ orgId, documents }: { orgId: string; documents: { i
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!files.length) {
-      setError("Select at least one PDF, PNG or JPEG file");
+      setError("Select at least one supported file (PDF, PNG, JPEG, DOCX, XLSX, CSV, TSV, TXT, MD, JSON)");
       return;
     }
     setBusy(true);
@@ -60,14 +60,15 @@ export function UploadForm({ orgId, documents }: { orgId: string; documents: { i
           }
           const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80) || "upload";
           const unique = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+          const contentType = file.type || "application/octet-stream";
           try {
             const blob = await upload(`uploads/${orgId}/${unique}-${safe}`, file, {
               access: "private",
               handleUploadUrl: "/api/blob/upload",
-              contentType: file.type,
+              contentType,
               multipart: true,
             });
-            uploads.push({ pathname: blob.pathname, fileName: file.name, mime: file.type });
+            uploads.push({ pathname: blob.pathname, fileName: file.name, mime: contentType });
           } catch (err) {
             rejected.push({ fileName: file.name, ok: false, error: err instanceof Error ? err.message : "Direct upload failed" });
           }
@@ -120,7 +121,7 @@ export function UploadForm({ orgId, documents }: { orgId: string; documents: { i
         className={`rounded-lg border-2 border-dashed p-6 text-center transition ${dragging ? "border-accent bg-accent-soft/40" : "border-ink-200 bg-ink-50/50"}`}
       >
         <p className="text-[0.9rem] font-semibold">Drop documents here</p>
-        <p className="mt-1 text-[0.78rem] text-ink-500">PDF, PNG or JPEG · up to 25 MB each · maximum 10 files per batch</p>
+        <p className="mt-1 text-[0.78rem] text-ink-500">PDF, PNG, JPEG, DOCX, XLSX, CSV, TSV, TXT, MD, JSON · up to 25 MB each · maximum 10 files per batch</p>
         <label className="btn mt-3 cursor-pointer">
           Choose files
           <input
@@ -128,7 +129,7 @@ export function UploadForm({ orgId, documents }: { orgId: string; documents: { i
             type="file"
             className="sr-only"
             multiple
-            accept="application/pdf,image/png,image/jpeg"
+            accept="application/pdf,image/png,image/jpeg,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.docx,.xlsx,.csv,.tsv,.txt,.md,.json,text/csv,text/tab-separated-values,text/plain,text/markdown,application/json"
             onChange={(e) => pick(e.target.files)}
           />
         </label>

@@ -2,10 +2,13 @@ import { config } from "../config";
 import { extractPdfText, PdfEncryptedError } from "./pdf-text";
 import { renderPdf, type RenderedPage } from "./render";
 import { ocrImage } from "./ocr";
+import { inspectStructuredDocument } from "./structured";
+import { DOCX_MIME, XLSX_MIME } from "./office";
 import type { DocText, PageText } from "./layout";
 import { collapseWhitespace } from "./layout";
 
-export class DocumentInspectionError extends Error {}
+import { DocumentInspectionError } from "./inspection-error";
+export { DocumentInspectionError };
 
 export type InspectedDocument = {
   pages: PageText[];
@@ -15,16 +18,28 @@ export type InspectedDocument = {
   numPages: number;
   ocrPages: number;
   renderScale: number;
+  warnings?: string[];
+  securityFlags?: string[];
 };
 
 const MIN_TEXT_CHARS = 24;
+
+const STRUCTURED_MIMES = new Set([
+  DOCX_MIME,
+  XLSX_MIME,
+  "text/csv",
+  "text/tab-separated-values",
+  "text/plain",
+  "text/markdown",
+  "application/json",
+]);
 
 function chooseTextSource(pages: PageText[]): DocText["textSource"] {
   const kinds = new Set(pages.map((p) => p.source));
   if (kinds.size === 0) return "empty";
   if (kinds.size === 1) {
     const only = pages[0]?.source;
-    return only === "pdf_text" ? "pdf_text" : only === "ocr" ? "ocr" : "empty";
+    return only === "pdf_text" ? "pdf_text" : only === "ocr" ? "ocr" : only === "tabular" ? "tabular" : "empty";
   }
   return "mixed";
 }
@@ -35,6 +50,7 @@ function chooseTextSource(pages: PageText[]): DocText["textSource"] {
  * machine-readable text layer, and PDF text extraction is never presented as OCR.
  */
 export async function inspectDocument(bytes: Buffer, mime: string): Promise<InspectedDocument> {
+  if (STRUCTURED_MIMES.has(mime)) return inspectStructuredDocument(bytes, mime);
   const images: InspectedDocument["images"] = [];
 
   if (mime === "image/png" || mime === "image/jpeg") {

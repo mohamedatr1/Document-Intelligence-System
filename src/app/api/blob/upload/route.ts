@@ -25,7 +25,21 @@ export async function POST(request: Request) {
       onBeforeGenerateToken: async (requestedPathname) => {
         if (!requestedPathname.startsWith(`uploads/${user.orgId}/`)) throw errors.validation("Invalid upload destination");
         return {
-          allowedContentTypes: ["application/pdf", "image/png", "image/jpeg"],
+          allowedContentTypes: [
+            "application/pdf",
+            "image/png",
+            "image/jpeg",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "text/csv",
+            "application/csv",
+            "application/vnd.ms-excel",
+            "text/tab-separated-values",
+            "text/plain",
+            "text/markdown",
+            "application/json",
+            "application/octet-stream",
+          ],
           maximumSizeInBytes: config.maxUploadBytes,
           addRandomSuffix: true,
         };

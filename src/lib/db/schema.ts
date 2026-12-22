@@ -526,5 +526,16 @@ CREATE INDEX idx_email_verification_user ON email_verification_tokens(user_id);
 CREATE INDEX idx_email_verification_expires ON email_verification_tokens(expires_at);
 `,
   },
+  {
+    version: 8,
+    name: "tabular-documents-and-office-support",
+    sql: /* sql */ `
+ALTER TABLE pages DROP CONSTRAINT pages_text_source_check;
+ALTER TABLE pages ADD CONSTRAINT pages_text_source_check CHECK (text_source IN ('pdf_text','ocr','empty','mixed','tabular'));
+INSERT INTO document_categories (id, org_id, key, label, schema_key, rules, is_active, created_at)
+SELECT 'cat_tabular_global', NULL, 'tabular', 'Tabular data', NULL, '{}', 1, now()::text
+WHERE NOT EXISTS (SELECT 1 FROM document_categories WHERE org_id IS NULL AND key = 'tabular');
+`,
+  },
 ];
 

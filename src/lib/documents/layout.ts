@@ -24,7 +24,7 @@ export type PageText = {
   pageNo: number;
   width: number; // in points
   height: number;
-  source: "pdf_text" | "ocr" | "empty";
+  source: "pdf_text" | "ocr" | "empty" | "tabular";
   text: string;
   lines: TextLine[];
   confidence?: number;
@@ -32,7 +32,7 @@ export type PageText = {
 
 export type DocText = {
   pages: PageText[];
-  textSource: "pdf_text" | "ocr" | "mixed" | "empty";
+  textSource: "pdf_text" | "ocr" | "mixed" | "empty" | "tabular";
   fullText: string;
 };
 

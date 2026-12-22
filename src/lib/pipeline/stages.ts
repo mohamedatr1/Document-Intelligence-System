@@ -3,6 +3,7 @@ import { classifyDocument, CLASSIFIER_VERSION, type ClassificationResult } from 
 import { config } from "../config";
 import type { PageText } from "../documents/layout";
 import { inspectDocument } from "../documents/inspect";
+import { XLSX_MIME } from "../documents/office";
 import { getSchema } from "../extraction/schemas";
 import { runExtraction } from "../extraction/engine";
 import { getProvider } from "../extraction/providers/registry";
@@ -77,13 +78,12 @@ export async function stageInspect(runRow: RunRow): Promise<StageResult> {
     version.id,
   );
 
-  const pageRows: { pageNo: number; png: Buffer; width: number; height: number; textSource: string; text: string; lines: unknown; confidence: number | null }[] = [];
+  const pageRows: { pageNo: number; png: Buffer | null; width: number; height: number; textSource: string; text: string; lines: unknown; confidence: number | null }[] = [];
   for (const page of inspected.pages) {
     const image = inspected.images.find((i) => i.pageNo === page.pageNo);
-    if (!image) continue;
     pageRows.push({
       pageNo: page.pageNo,
-      png: image.png,
+      png: image?.png ?? null,
       width: page.width,
       height: page.height,
       textSource: page.source,
@@ -94,19 +94,23 @@ export async function stageInspect(runRow: RunRow): Promise<StageResult> {
   }
 
   const oldBlobIds = oldPageImages.map((row) => row.image_blob_id).filter((id): id is string => Boolean(id));
-  const pageImageBytes = pageRows.reduce((sum, page) => sum + page.png.byteLength, 0);
+  const pageImageBytes = pageRows.reduce((sum, page) => sum + (page.png?.byteLength ?? 0), 0);
 
   await withTransaction(async () => {
     await lockOrgQuota(runRow.org_id);
-    await assertStorageQuota(runRow.org_id, pageImageBytes);
+    if (pageImageBytes > 0) await assertStorageQuota(runRow.org_id, pageImageBytes);
     await run("DELETE FROM pages WHERE document_version_id = ?", version.id);
     for (const page of pageRows) {
-      const blob = await putBlob(page.png, "image/png", "page_image");
+      let imageBlobId: string | null = null;
+      if (page.png) {
+        const blob = await putBlob(page.png, "image/png", "page_image");
+        imageBlobId = blob.id;
+      }
       await run(
         `INSERT INTO pages (id, org_id, document_version_id, page_no, width, height, text_source, text, lines_json, char_count, ocr_confidence, image_blob_id, created_at)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         newId("pg"), runRow.org_id, version.id, page.pageNo, page.width, page.height, page.textSource,
-        page.text, JSON.stringify(page.lines), page.text.length, page.confidence, blob.id, nowIso(),
+        page.text, JSON.stringify(page.lines), page.text.length, page.confidence, imageBlobId, nowIso(),
       );
     }
     await run(
@@ -143,7 +147,24 @@ export async function stageClassify(runRow: RunRow): Promise<StageResult> {
       reasons: ["Category was explicitly selected by a reviewer; classifier was not used to override it"],
     };
   } else {
-    classification = classifyDocument(pages, doc.original_filename);
+    const versionMeta = await one<{ mime: string }>(
+      "SELECT mime FROM document_versions WHERE id = ? AND org_id = ?",
+      runRow.document_version_id, runRow.org_id,
+    );
+    const isTabular = versionMeta?.mime === "text/csv"
+      || versionMeta?.mime === "text/tab-separated-values"
+      || versionMeta?.mime === XLSX_MIME;
+    if (isTabular) {
+      classification = {
+        category: "tabular",
+        confidence: 1,
+        abstained: false,
+        candidates: [{ category: "tabular", score: 1, evidence: ["File was parsed directly as tabular rows/columns"], pageNo: 1 }],
+        reasons: ["Source file is tabular data; OCR and invoice classification were not applied"],
+      };
+    } else {
+      classification = classifyDocument(pages, doc.original_filename);
+    }
   }
 
   const schema = getSchema(`${classification.category}@1`);

@@ -132,7 +132,7 @@ export default async function DocumentPage(props: {
         <ReviewWorkspace
           docId={doc.id}
           versionId={currentVersion?.id ?? ""}
-          pages={pages.map((p) => ({ pageNo: p.page_no, width: p.width, height: p.height, textSource: p.text_source, ocrConfidence: p.ocr_confidence }))}
+          pages={pages.map((p) => ({ pageNo: p.page_no, width: p.width, height: p.height, textSource: p.text_source, ocrConfidence: p.ocr_confidence, text: p.text, hasImage: Boolean(p.image_blob_id) }))}
           fields={fields.map((f) => ({
             id: f.id,
             path: f.field_path,

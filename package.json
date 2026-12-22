@@ -40,6 +40,8 @@
     "@vercel/blob": "^3.0.1",
     "@vercel/functions": "^4.0.7",
     "@vercel/queue": "^0.12.1",
+    "fast-xml-parser": "^5.12.1",
+    "jszip": "^3.10.2",
     "next": "16.4.6",
     "nodemailer": "^11.1.0",
     "pdfjs-dist": "4.10.38",

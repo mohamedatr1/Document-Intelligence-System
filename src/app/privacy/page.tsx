@@ -21,7 +21,7 @@ export default function PrivacyPage() {
       <h2 className="mt-6 text-[1.08rem] font-semibold text-ink-900">2. Data we collect</h2>
       <ul className="mt-2 list-disc space-y-1 pl-5">
         <li><strong>Account data</strong>: name, work email, password hash, workspace/company name, role, MFA secrets/recovery-code hashes and email-verification status.</li>
-        <li><strong>Client content</strong>: documents you upload (PDF, PNG, JPEG), derived page text, page images, extracted fields, evidence coordinates, validation results, review decisions and approval snapshots.</li>
+        <li><strong>Client content</strong>: documents you upload (PDF, PNG, JPEG, DOCX, XLSX, CSV, TSV and text formats), derived page text, extracted fields, evidence coordinates, validation results, review decisions and approval snapshots.</li>
         <li><strong>Operational data</strong>: audit events, session metadata, IP address and user-agent provided by your browser/proxy, rate-limit counters, usage/quota counters and technical logs.</li>
         <li><strong>Authentication email</strong>: email address and one-time verification/reset token hashes processed to deliver account emails.</li>
       </ul>
