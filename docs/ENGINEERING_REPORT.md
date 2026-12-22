@@ -287,7 +287,8 @@ GET  /api/documents/:id/export    200 after approval
 
 - Live OpenCode Go extraction (dedicated `OPENCODE_GO_API_KEY`, session routing, structured output, evidence verification). Two full runs measured 93.79% and 90.08% field accuracy, 96–97% evidence support, 30.5–106.7 s p95; line-item recall varied. Details: `docs/EVALUATION.md`.
 - Multi-language OCR (English data only; lexicon supports DE/FR/ES for digital text).
-- Approval reopening (implemented; covered by code paths and UI, not a dedicated automated test).
+- Approval reopening (implemented; covered by integration tests for revocation, edit guard and re-approval snapshot).
+- Approval-state guards: `request_changes`/reject and reprocess refuse terminal document states they would corrupt (approved until reopened; deleted).
 - Retention purge (implemented and manually runnable; no scheduler).
 
 **Blocked by environment**
