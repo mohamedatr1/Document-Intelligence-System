@@ -36,6 +36,8 @@ export type IngestInput = {
   ip?: string | null;
   /** Freeze a specific extraction provider on the run (defaults to the active provider). */
   providerKey?: string | null;
+  /** Optional reviewer-selected category override applied on the first pipeline run. */
+  requestedCategory?: string | null;
 };
 
 function titleFromName(name: string): string {
@@ -195,6 +197,7 @@ export async function ingestDocument(input: IngestInput): Promise<IngestResult> 
         documentVersionId: versionId,
         triggeredBy: `${input.actorType}:${input.actorId}`,
         providerKey: input.providerKey ?? providerStatus().activeProvider,
+        requestedCategory: input.requestedCategory ?? null,
       });
       const created: IngestResult = {
         documentId,
@@ -238,6 +241,7 @@ export async function ingestDocument(input: IngestInput): Promise<IngestResult> 
       securityFlags: file.securityFlags,
       warnings: file.warnings,
       pipelineRunId: result.pipelineRunId,
+      requestedCategory: input.requestedCategory ?? null,
     },
     ip: input.ip,
   });
@@ -299,6 +303,7 @@ async function ingestNewVersion(input: IngestInput, file: ValidatedFile, idempot
         documentVersionId: versionId,
         triggeredBy: `${input.actorType}:${input.actorId}`,
         providerKey: input.providerKey ?? providerStatus().activeProvider,
+        requestedCategory: input.requestedCategory ?? null,
       });
       const created: IngestResult = {
         documentId: doc.id,
@@ -334,7 +339,7 @@ async function ingestNewVersion(input: IngestInput, file: ValidatedFile, idempot
     action: "document.version_created",
     entityType: "document",
     entityId: doc.id,
-    metadata: { versionNo: result.versionNo, versionId, sha256: file.sha256, pipelineRunId: result.pipelineRunId },
+    metadata: { versionNo: result.versionNo, versionId, sha256: file.sha256, pipelineRunId: result.pipelineRunId, requestedCategory: input.requestedCategory ?? null },
     ip: input.ip,
   });
   await recordMetric(input.orgId, "ingest.new_version", 1);

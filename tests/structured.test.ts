@@ -9,6 +9,7 @@ import { buildApprovedFieldsCsv, csvEscape } from "@/lib/export/csv";
 import { all, one } from "@/lib/db/client";
 import { ingestBytes, setup, userFor, type TestOrg } from "./helpers";
 import { approvalReadiness, approveDocument } from "@/lib/documents/review-service";
+import { parseCategoryOverride } from "@/lib/documents/categories";
 
 let org: TestOrg;
 beforeAll(async () => {
@@ -200,6 +201,22 @@ describe("DOCX, XLSX and CSV support", () => {
     expect(approval.snapshotHash).toMatch(/^[a-f0-9]{64}$/);
     const approvedDoc = await one<{ status: string }>("SELECT status FROM documents WHERE id = ?", result.documentId);
     expect(approvedDoc?.status).toBe("approved");
+  }, 300_000);
+
+  it("applies a category override at upload time (plain text as generic)", async () => {
+    expect(parseCategoryOverride("generic")).toBe("generic");
+    expect(parseCategoryOverride("")).toBeNull();
+    expect(() => parseCategoryOverride("not-a-category")).toThrow(/Unsupported category/i);
+    const txt = Buffer.from("Algeria OCR sample pack — downloaded 22 December 2026\nOfficial public documents list\n", "utf8");
+    const result = await ingestBytes(org, txt, "sources.txt", "text/plain", { requestedCategory: "generic" });
+    const doc = await one<{ category: string | null; status: string }>("SELECT category, status FROM documents WHERE id = ?", result.documentId);
+    expect(doc?.category).toBe("generic");
+    expect(doc?.status).toBe("needs_review");
+    const run = await one<{ requested_category: string | null; schema_key: string | null }>(
+      "SELECT requested_category, schema_key FROM pipeline_runs WHERE id = ?", result.pipelineRunId,
+    );
+    expect(run?.requested_category).toBe("generic");
+    expect(run?.schema_key).toBe("generic@1");
   }, 300_000);
 
   it("runs DOCX end-to-end through text extraction, classification and review", async () => {

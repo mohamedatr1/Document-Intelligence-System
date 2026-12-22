@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { upload } from "@vercel/blob/client";
+import { OVERRIDE_CATEGORIES } from "@/lib/documents/categories";
 
 type IngestResult = {
   fileName: string;
@@ -21,6 +22,7 @@ export function UploadForm({ orgId, documents }: { orgId: string; documents: { i
   const [files, setFiles] = useState<File[]>([]);
   const [note, setNote] = useState("");
   const [newVersionOf, setNewVersionOf] = useState("");
+  const [category, setCategory] = useState("");
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<IngestResult[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -80,6 +82,7 @@ export function UploadForm({ orgId, documents }: { orgId: string; documents: { i
             uploads,
             ...(note.trim() ? { note: note.trim() } : {}),
             ...(newVersionOf ? { newVersionOf } : {}),
+            ...(category ? { category } : {}),
           }),
         });
         data = (await res.json()) as { results?: IngestResult[]; error?: { message?: string } };
@@ -89,12 +92,14 @@ export function UploadForm({ orgId, documents }: { orgId: string; documents: { i
         for (const file of files) form.append("files", file);
         if (note.trim()) form.append("note", note.trim());
         if (newVersionOf) form.append("newVersionOf", newVersionOf);
+        if (category) form.append("category", category);
         res = await fetch("/api/documents", { method: "POST", body: form });
         data = (await res.json()) as { results?: IngestResult[]; error?: { message?: string } };
       }
       if (data.results?.length) {
         setResults(data.results);
         setFiles([]);
+        setCategory("");
         if (inputRef.current) inputRef.current.value = "";
         if (!data.results.some((r) => r.ok)) setError("All files were rejected. See the per-file reason below.");
         router.refresh();
@@ -146,7 +151,7 @@ export function UploadForm({ orgId, documents }: { orgId: string; documents: { i
         ) : null}
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid gap-4 md:grid-cols-3">
         <label className="block">
           <span className="label">Upload note (optional)</span>
           <input className="input" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="e.g. March supplier invoices" />
@@ -158,6 +163,14 @@ export function UploadForm({ orgId, documents }: { orgId: string; documents: { i
             {documents.map((d) => <option key={d.id} value={d.id}>{d.title} (v{d.version})</option>)}
           </select>
           <span className="mt-1 block text-[0.7rem] text-ink-500">A new version requires fresh processing and review. Identical content is refused.</span>
+        </label>
+        <label className="block">
+          <span className="label">Category override (optional)</span>
+          <select className="select" value={category} onChange={(e) => setCategory(e.target.value)}>
+            <option value="">Auto-detect category</option>
+            {OVERRIDE_CATEGORIES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+          <span className="mt-1 block text-[0.7rem] text-ink-500">Applied on the first run instead of the automatic classifier.</span>
         </label>
       </div>
 

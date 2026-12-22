@@ -10,7 +10,11 @@ This application runs as a Vercel-native deployment:
 - **Pipeline**: Vercel Queues topic `docintel-pipeline` consumed by
   `src/app/api/queues/pipeline/route.ts`; each stage is leased in Postgres with idempotent
   completion, retries and dead-letter handling.
-- **Uploads**: files up to 3.5 MB use the multipart route; larger files use direct-to-Blob
+- **Uploads**: the upload form and `POST /api/documents` (multipart field `category` or JSON
+  `category`) accept an optional category override: `invoice`, `receipt`, `purchase_order`,
+  `contract`, `registration_form` or `generic`. The API v1 endpoint accepts form field `category`
+  or header `X-Category`. The override is stored on the pipeline run and applied on the first
+  classification pass. Files up to 3.5 MB use the multipart route; larger files use direct-to-Blob
   client uploads via `/api/blob/upload` and then metadata ingestion at `POST /api/documents`.
 - **Maintenance**: Vercel Cron calls `GET /api/maintenance/cron` daily at 03:00 UTC with
   `Authorization: Bearer $CRON_SECRET` to reclaim expired leases and apply retention.

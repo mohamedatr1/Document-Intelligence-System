@@ -43,9 +43,16 @@ export async function ingest(benchCase: BenchCase, org: TestOrg, fileName?: stri
   return result;
 }
 
-export async function ingestBytes(org: TestOrg, bytes: Buffer, fileName = "test.pdf", mime = "application/pdf") {
+export async function ingestBytes(
+  org: TestOrg,
+  bytes: Buffer,
+  fileName = "test.pdf",
+  mime = "application/pdf",
+  options: { requestedCategory?: string | null } = {},
+) {
   const result = await ingestDocument({
     orgId: org.orgId, actorId: org.userId, actorType: "user", fileName, declaredMime: mime, bytes, source: "upload", note: "Synthetic test fixture",
+    requestedCategory: options.requestedCategory ?? null,
   });
   if (result.pipelineRunId) await drainRun(result.pipelineRunId, 300_000);
   return result;

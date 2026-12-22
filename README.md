@@ -8,7 +8,7 @@ Built as a Vercel-native Next.js application with Neon Postgres, private Vercel 
 
 ## What it does
 
-- **Ingest** PDF, PNG, JPEG, DOCX, XLSX, CSV, TSV, TXT, Markdown and JSON by upload, batch upload or authenticated API. Bytes are sniffed (never the filename), structurally parsed, hashed and stored privately. DOCX/XLSX are read directly from Office XML without LibreOffice; CSV/TSV is parsed as tabular rows without OCR; CSV export neutralises spreadsheet formula injection.
+- **Ingest** PDF, PNG, JPEG, DOCX, XLSX, CSV, TSV, TXT, Markdown and JSON by upload, batch upload or authenticated API. Bytes are sniffed (never the filename), structurally parsed, hashed and stored privately. DOCX/XLSX are read directly from Office XML without LibreOffice; CSV/TSV is parsed as tabular rows without OCR; CSV export neutralises spreadsheet formula injection. Uploaders can choose an optional category override (invoice, receipt, purchase order, contract, registration form, generic) applied on the first pipeline run.
 - **Deduplicate** identical content by SHA-256; explicit new versions are preserved with full history.
 - **Classify** into invoice, receipt, purchase order, contract, registration form or `unknown`. The classifier abstains when evidence is weak or split.
 - **Read** documents with a positioned text layer (PDF.js) and rasterise pages with PDFium. Pages without a text layer are OCR'd locally with Tesseract (WASM). The source of every page's text is recorded.
@@ -95,7 +95,7 @@ neutralisation, generic 500 errors with a correlation id, and an unauthenticated
 
 ```bash
 npm run typecheck
-npm run test            # 108 tests, 13 files
+npm run test            # 109 tests, 13 files
 npm run test:e2e        # 3 browser tests (builds first)
 npm run bench:run       # prints measured metrics, writes benchmark/runs/<id>.json
 npm run release:check

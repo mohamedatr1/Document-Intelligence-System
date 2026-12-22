@@ -4,24 +4,26 @@ import { errors } from "@/lib/errors";
 import { errorResponse } from "@/lib/errors";
 import { config, providerStatus } from "@/lib/config";
 import { ingestDocument } from "@/lib/ingest/ingest-service";
+import { parseCategoryOverride } from "@/lib/documents/categories";
 import { listDocuments } from "@/lib/documents/queries";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
-async function readIngestRequest(request: Request): Promise<{ bytes: Buffer; fileName: string; mime: string }> {
+async function readIngestRequest(request: Request): Promise<{ bytes: Buffer; fileName: string; mime: string; category?: string | null }> {
   const contentType = request.headers.get("content-type") ?? "";
   if (contentType.includes("multipart/form-data")) {
     const form = await request.formData();
     const file = form.get("file") ?? form.get("files");
     if (!(file instanceof File)) throw errors.validation("multipart request must include a 'file' field");
-    return { bytes: Buffer.from(await file.arrayBuffer()), fileName: file.name || "upload", mime: file.type };
+    const category = form.get("category");
+    return { bytes: Buffer.from(await file.arrayBuffer()), fileName: file.name || "upload", mime: file.type, category: typeof category === "string" ? category : null };
   }
   const fileName = request.headers.get("x-filename");
   if (!fileName) throw errors.validation("Provide multipart/form-data with a file field, or a raw body plus X-Filename header");
   const bytes = Buffer.from(await request.arrayBuffer());
   if (!bytes.length) throw errors.validation("Request body is empty");
-  return { bytes, fileName, mime: contentType.split(";")[0] || "application/octet-stream" };
+  return { bytes, fileName, mime: contentType.split(";")[0] || "application/octet-stream", category: request.headers.get("x-category") };
 }
 
 export async function POST(request: Request) {
@@ -30,7 +32,13 @@ export async function POST(request: Request) {
     requireApiScope(principal, "ingest");
     await rateLimit(`api-ingest:${principal.keyId}`, 120, 60_000);
     assertContentLength(request, config.maxUploadBytes);
-    const { bytes, fileName, mime } = await readIngestRequest(request);
+    const { bytes, fileName, mime, category } = await readIngestRequest(request);
+    let requestedCategory = null;
+    try {
+      requestedCategory = parseCategoryOverride(category);
+    } catch (err) {
+      throw errors.validation((err as Error).message);
+    }
     if (bytes.length > config.maxUploadBytes) throw errors.payload(`File exceeds ${(config.maxUploadBytes / 1024 / 1024).toFixed(0)} MB limit`);
     const result = await ingestDocument({
       orgId: principal.orgId,
@@ -40,6 +48,7 @@ export async function POST(request: Request) {
       declaredMime: mime,
       bytes,
       source: "api",
+      requestedCategory,
       idempotencyKey: request.headers.get("idempotency-key"),
       newVersionOf: request.headers.get("x-new-version-of"),
       ip: clientIp(request),

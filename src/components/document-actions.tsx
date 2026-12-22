@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { OVERRIDE_CATEGORIES } from "@/lib/documents/categories";
 
 type Props = {
   docId: string;
@@ -14,14 +15,9 @@ type Props = {
   approved: boolean;
 };
 
-const CATEGORIES = [
+const CATEGORIES: [string, string][] = [
   ["", "Keep detected category"],
-  ["invoice", "Invoice"],
-  ["receipt", "Receipt"],
-  ["purchase_order", "Purchase order"],
-  ["contract", "Contract"],
-  ["registration_form", "Registration form"],
-  ["generic", "General document"],
+  ...OVERRIDE_CATEGORIES.map((category) => [category.value, category.label] as [string, string]),
 ];
 
 export function DocumentActions({ docId, docStatus, ready, canReview, canAdmin, activeRunId, approved }: Props) {

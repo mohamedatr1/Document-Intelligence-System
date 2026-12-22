@@ -4,6 +4,7 @@ import { errorResponse } from "@/lib/errors";
 import { errors } from "@/lib/errors";
 import { getSessionUser, roleAtLeast, assertMfaSatisfied } from "@/lib/auth/session";
 import { ingestDocument } from "@/lib/ingest/ingest-service";
+import { parseCategoryOverride } from "@/lib/documents/categories";
 import { config } from "@/lib/config";
 
 export const runtime = "nodejs";
@@ -26,7 +27,14 @@ export async function POST(request: Request) {
         uploads?: { pathname?: string; fileName?: string; mime?: string }[];
         note?: string | null;
         newVersionOf?: string | null;
+        category?: string | null;
       }>(request, 64_000);
+      let requestedCategory = null;
+      try {
+        requestedCategory = parseCategoryOverride(body.category);
+      } catch (err) {
+        throw errors.validation((err as Error).message);
+      }
       const uploads = Array.isArray(body.uploads) ? body.uploads.slice(0, MAX_FILES) : [];
       if (!uploads.length) throw errors.validation("At least one uploaded file is required");
       const note = typeof body.note === "string" ? body.note.slice(0, 500) : null;
@@ -54,6 +62,7 @@ export async function POST(request: Request) {
               source: uploads.length > 1 ? "batch" : "upload",
               note,
               newVersionOf,
+              requestedCategory,
               idempotencyKey,
               ip,
             });
@@ -86,6 +95,12 @@ export async function POST(request: Request) {
 
     const note = typeof form.get("note") === "string" ? String(form.get("note")).slice(0, 500) : null;
     const newVersionOf = typeof form.get("newVersionOf") === "string" && form.get("newVersionOf") ? String(form.get("newVersionOf")) : null;
+    let requestedCategory = null;
+    try {
+      requestedCategory = parseCategoryOverride(form.get("category") === null ? null : String(form.get("category")));
+    } catch (err) {
+      throw errors.validation((err as Error).message);
+    }
     const idempotencyKey = request.headers.get("idempotency-key");
     const ip = clientIp(request);
 
@@ -107,6 +122,7 @@ export async function POST(request: Request) {
           source: files.length > 1 ? "batch" : "upload",
           note,
           newVersionOf,
+          requestedCategory,
           idempotencyKey,
           ip,
         });

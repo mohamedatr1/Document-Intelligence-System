@@ -5,6 +5,7 @@ import { errors } from "../errors";
 import { normalizeCurrencyValue, normalizeStringValue, parseAmount, parseDateValue } from "../extraction/normalize";
 import { evaluateRules, passedChecks, type FieldSnapshot } from "../validation/rules";
 import { allFieldDefs, getSchema } from "../extraction/schemas";
+import { OVERRIDE_CATEGORIES } from "./categories";
 import { recordAudit } from "../observability/audit";
 import { recordMetric } from "../observability/metrics";
 import { newId, nowIso, safeJsonParse, sha256Hex } from "../util";
@@ -450,7 +451,7 @@ export async function reprocessDocument(input: { orgId: string; actor: Actor; do
   const previous = await latestRun(input.orgId, doc.id);
   if (previous && ["queued", "running"].includes(previous.status)) throw errors.conflict("A run is already active; cancel it before reprocessing");
 
-  const allowed = ["invoice", "receipt", "purchase_order", "contract", "registration_form", "generic"];
+  const allowed = OVERRIDE_CATEGORIES.map((category) => category.value) as string[];
   if (input.category && !allowed.includes(input.category)) throw errors.validation("Unknown category");
   if (input.providerKey && !["heuristic", "openai", "opencode-go"].includes(input.providerKey)) throw errors.validation("Unknown extraction provider");
   const latestVersion = await listPages(doc.current_version_id);
