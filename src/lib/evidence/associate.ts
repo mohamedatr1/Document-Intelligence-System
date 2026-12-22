@@ -41,12 +41,22 @@ function numberVariants(value: number): string[] {
   const grouped = (sep: string) => intPart.replace(/\B(?=(\d{3})+(?!\d))/g, sep);
   const integer = abs % 1 === 0;
   const variants = new Set<string>();
+  const decimals = new Set([decPart]);
+  if (decPart.endsWith("0")) {
+    const trimmed = decPart.replace(/0+$/, "");
+    if (trimmed) decimals.add(trimmed);
+  }
   for (const int of new Set([intPart, grouped(" "), grouped(","), grouped(".")])) {
-    variants.add(`${sign}${int}`);
-    if (integer) variants.add(`${sign}${int}.00`);
-    variants.add(`${sign}${int}.${decPart}`);
-    variants.add(`${sign}${int},${decPart}`);
-    if (integer) variants.add(`${sign}${int},00`);
+    if (integer) {
+      variants.add(`${sign}${int}`);
+      variants.add(`${sign}${int}.00`);
+      variants.add(`${sign}${int},00`);
+    }
+    for (const dec of decimals) {
+      if (!dec) continue;
+      variants.add(`${sign}${int}.${dec}`);
+      variants.add(`${sign}${int},${dec}`);
+    }
   }
   return [...variants];
 }
@@ -68,6 +78,18 @@ function dateVariants(value: string): string[] {
 function containsToken(text: string, variant: string): boolean {
   // Digit boundaries stop "480" from matching inside "1480" or "4800".
   return new RegExp(`(?<![\\d])${escapeRegex(variant.toLowerCase())}(?![\\d])`).test(text);
+}
+
+function containsNumberToken(text: string, variant: string): boolean {
+  // A number must match as a whole token, not merely share a digit prefix/suffix.
+  // Reject the same sign-flipped value and prefixes of a decimal or grouped number
+  // (e.g. 100 must not be "supported" by 100.50, -100.00, 1,100 or 1 100).
+  const negative = variant.startsWith("-");
+  const prefix = negative
+    ? "(?<![\\d.,-])"
+    : "(?<![\\d.,-])(?<!\\d[ \\u00a0\\u202f])";
+  const suffix = "(?![\\d])(?![.,]\\d)(?![ \\u00a0\\u202f]\\d{3}(?!\\d))";
+  return new RegExp(`${prefix}${escapeRegex(variant.toLowerCase())}${suffix}`).test(text);
 }
 
 /** ISO currency codes and the symbols/abbreviations documents actually print. */
@@ -130,7 +152,7 @@ function valueAppearsIn(snippet: string, value: unknown): boolean {
     return tokensAppearInOrder(value, text);
   }
   if (typeof value === "number") {
-    return numberVariants(value).some((v) => containsToken(text, v));
+    return numberVariants(value).some((v) => containsNumberToken(text, v));
   }
   return false;
 }
