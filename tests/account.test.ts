@@ -3,11 +3,16 @@ import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { registerClientProfile, requestPasswordReset } from "@/lib/auth/account";
 import { login, requiresMfaEnrollment, skipMfaEnrollment } from "@/lib/auth/session";
+import { deleteOwnAccount, deleteWorkspace } from "@/lib/auth/offboarding";
+import { createUser } from "@/lib/auth/user-admin";
+import { assertIngestQuota, assertMemberQuota, getOrgUsage } from "@/lib/org-quotas";
 import { all, one, run } from "@/lib/db/client";
+import { newId } from "@/lib/util";
 import { userFor } from "./helpers";
 import { POST as registerPOST } from "@/app/api/auth/register/route";
 import { POST as forgotPasswordPOST } from "@/app/api/auth/forgot-password/route";
 import { POST as resetPasswordPOST } from "@/app/api/auth/reset-password/route";
+import { POST as verifyEmailPOST } from "@/app/api/auth/verify-email/route";
 
 const PASSWORD = "Client-Signup-Pass-2026!";
 const NEW_PASSWORD = "Client-Reset-Pass-2026!";
@@ -98,11 +103,11 @@ describe("client profile and password lifecycle", () => {
       expect(created.orgSlug).toMatch(/^client-workspace-/);
       const org = await one<{ name: string; slug: string }>("SELECT name, slug FROM orgs WHERE id = ?", created.orgId);
       expect(org?.name).toBe(`Client Workspace ${id}`);
-      const user = await one<{ role: string; email: string; must_change_password: number }>(
-        "SELECT role, email, must_change_password FROM users WHERE id = ?",
+      const user = await one<{ role: string; email: string; must_change_password: number; email_verified_at: string | null }>(
+        "SELECT role, email, must_change_password, email_verified_at FROM users WHERE id = ?",
         created.userId,
       );
-      expect(user).toEqual({ role: "owner", email, must_change_password: 0 });
+      expect(user).toEqual({ role: "owner", email, must_change_password: 0, email_verified_at: null });
       const settings = await one<{ value_json: string }>("SELECT value_json FROM org_settings WHERE org_id = ? AND key = 'retention'", created.orgId);
       expect(settings?.value_json).toContain("retentionDays");
 
@@ -113,6 +118,8 @@ describe("client profile and password lifecycle", () => {
         orgName: `Other Workspace ${id}`,
       })).rejects.toMatchObject({ status: 409 });
 
+      await expect(login(email, PASSWORD, "127.0.0.1", "vitest")).rejects.toMatchObject({ status: 403 });
+      await run("UPDATE users SET email_verified_at = ? WHERE id = ?", new Date().toISOString(), created.userId);
       const loggedIn = await login(email, PASSWORD, "127.0.0.1", "vitest");
       expect(loggedIn.userId).toBe(created.userId);
       const session = await one<{ mfa_enrollment_skipped: number }>(
@@ -135,23 +142,30 @@ describe("client profile and password lifecycle", () => {
       orgName: `MFA Workspace ${id}`,
     });
     try {
+      await run("UPDATE users SET email_verified_at = ? WHERE id = ?", new Date().toISOString(), created.userId);
       const loggedIn = await login(email, PASSWORD, "127.0.0.1", "vitest");
-      const account = await one<{ session_id: string }>(
-        "SELECT id AS session_id FROM sessions WHERE token_hash IS NOT NULL AND user_id = ? ORDER BY created_at DESC LIMIT 1",
+      const account = await one<{ session_id: string; mfa_enrollment_skipped: number }>(
+        "SELECT id AS session_id, mfa_enrollment_skipped FROM sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT 1",
         created.userId,
       );
       const base = await userFor(email);
-      const authUser = { ...base, sessionId: account?.session_id ?? "", mfaEnabled: false, mfaVerified: false, mfaEnrollmentSkipped: false };
+      const authUser = { ...base, sessionId: account?.session_id ?? "", mfaEnabled: false, mfaVerified: false, mfaEnrollmentSkipped: false, mfaSkipActive: false };
       expect(requiresMfaEnrollment(authUser, true)).toBe(true);
-      await skipMfaEnrollment(authUser, true);
+      await expect(skipMfaEnrollment(authUser, { enforced: true, allowSkip: false })).rejects.toMatchObject({ status: 403 });
+      const skipped = await skipMfaEnrollment(authUser, { enforced: true, allowSkip: true, skipHours: 24 });
+      expect(skipped.ok).toBe(true);
       const session = await one<{ mfa_enrollment_skipped: number; mfa_verified: number }>(
         "SELECT mfa_enrollment_skipped, mfa_verified FROM sessions WHERE id = ?",
         authUser.sessionId,
       );
       expect(session).toEqual({ mfa_enrollment_skipped: 1, mfa_verified: 1 });
-      expect(requiresMfaEnrollment({ ...authUser, mfaEnrollmentSkipped: true }, true)).toBe(false);
-      await expect(skipMfaEnrollment({ ...authUser, mfaEnabled: true, mfaEnrollmentSkipped: false }, true)).rejects.toMatchObject({ status: 403 });
-      await expect(skipMfaEnrollment({ ...authUser, role: "reviewer", mfaEnrollmentSkipped: false }, true)).rejects.toMatchObject({ status: 422 });
+      expect(skipped.expiresAt > new Date().toISOString()).toBe(true);
+      const skipWindow = await one<{ mfa_skip_expires_at: string | null }>("SELECT mfa_skip_expires_at FROM users WHERE id = ?", created.userId);
+      expect(skipWindow?.mfa_skip_expires_at).toBe(skipped.expiresAt);
+      expect(requiresMfaEnrollment({ ...authUser, mfaEnrollmentSkipped: true, mfaSkipActive: true }, true)).toBe(false);
+      expect(requiresMfaEnrollment({ ...authUser, mfaEnrollmentSkipped: true, mfaSkipActive: false }, true)).toBe(true);
+      await expect(skipMfaEnrollment({ ...authUser, mfaEnabled: true, mfaEnrollmentSkipped: false }, { enforced: true, allowSkip: true })).rejects.toMatchObject({ status: 403 });
+      await expect(skipMfaEnrollment({ ...authUser, role: "reviewer", mfaEnrollmentSkipped: false }, { enforced: true, allowSkip: true })).rejects.toMatchObject({ status: 422 });
       expect(loggedIn.userId).toBe(created.userId);
     } finally {
       await deleteOrg(created.orgId);
@@ -180,6 +194,19 @@ describe("client profile and password lifecycle", () => {
       }));
       expect(registerResponse.status).toBe(201);
       orgId = (await one<{ org_id: string }>("SELECT org_id FROM users WHERE lower(email) = lower(?)", email))!.org_id;
+      expect(smtp.messages).toHaveLength(1);
+      const verifyDecoded = decodeQuotedPrintable(smtp.messages[0]);
+      const verifyLink = /http:\/\/localhost:3000\/verify-email\?token=([A-Za-z0-9_-]+)/.exec(verifyDecoded);
+      expect(verifyLink?.[1]).toBeTruthy();
+      await expect(login(email, PASSWORD, "127.0.0.1", "vitest")).rejects.toMatchObject({ status: 403 });
+      const verifyResponse = await verifyEmailPOST(new Request("http://localhost:3000/api/auth/verify-email", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: verifyLink![1] }),
+      }));
+      expect(verifyResponse.status).toBe(200);
+      const verified = await one<{ email_verified_at: string | null }>("SELECT email_verified_at FROM users WHERE lower(email) = lower(?)", email);
+      expect(verified?.email_verified_at).toBeTruthy();
 
       const before = await login(email, PASSWORD, "127.0.0.1", "vitest");
       expect(before.userId).toBeTruthy();
@@ -191,8 +218,8 @@ describe("client profile and password lifecycle", () => {
       }));
       expect(forgotResponse.status).toBe(200);
       expect(await forgotResponse.json()).toMatchObject({ ok: true });
-      expect(smtp.messages).toHaveLength(1);
-      const decoded = decodeQuotedPrintable(smtp.messages[0]);
+      expect(smtp.messages).toHaveLength(2);
+      const decoded = decodeQuotedPrintable(smtp.messages[1]);
       const link = /http:\/\/localhost:3000\/reset-password\?token=([A-Za-z0-9_-]+)/.exec(decoded);
       expect(link?.[1]).toBeTruthy();
       const token = link![1];
@@ -206,7 +233,7 @@ describe("client profile and password lifecycle", () => {
         body: JSON.stringify({ email: `missing-${id}@example.invalid` }),
       }));
       expect(unknownResponse.status).toBe(200);
-      expect(smtp.messages).toHaveLength(1);
+      expect(smtp.messages).toHaveLength(2);
 
       const resetResponse = await resetPasswordPOST(new Request("http://localhost:3000/api/auth/reset-password", {
         method: "POST",
@@ -240,6 +267,72 @@ describe("client profile and password lifecycle", () => {
       }
       await smtp.close();
       if (orgId) await deleteOrg(orgId);
+    }
+  });
+
+  it("enforces per-organisation document, storage and member quotas", async () => {
+    const id = suffix();
+    const email = `quota-${id}@example.invalid`;
+    const created = await registerClientProfile({
+      name: "Quota Owner",
+      email,
+      password: PASSWORD,
+      orgName: `Quota Workspace ${id}`,
+    });
+    try {
+      await run(
+        `INSERT INTO org_settings (org_id, key, value_json, updated_at) VALUES (?,?,?,?)
+         ON CONFLICT(org_id, key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at`,
+        created.orgId, "quota", JSON.stringify({ maxDocumentsPerMonth: 1, maxStorageBytes: 100, maxMembers: 1 }), new Date().toISOString(),
+      );
+      const usage = await getOrgUsage(created.orgId);
+      expect(usage).toMatchObject({ documentsThisMonth: 0, storageBytes: 0, members: 1 });
+      await expect(assertIngestQuota(created.orgId, 50, true)).resolves.toBeUndefined();
+      await expect(assertMemberQuota(created.orgId)).rejects.toMatchObject({ status: 403 });
+      await run(
+        "INSERT INTO documents (id, org_id, title, original_filename, status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+        newId("doc"), created.orgId, "quota.pdf", "quota.pdf", "needs_review", created.userId, new Date().toISOString(), new Date().toISOString(),
+      );
+      await expect(assertIngestQuota(created.orgId, 50, true)).rejects.toMatchObject({ status: 403, code: "quota_exceeded" });
+      await expect(assertIngestQuota(created.orgId, 101, false)).rejects.toMatchObject({ status: 403, code: "quota_exceeded" });
+      await expect(assertIngestQuota(created.orgId, 50, false)).resolves.toBeUndefined();
+    } finally {
+      await deleteOrg(created.orgId);
+    }
+  });
+
+  it("revokes or anonymises offboarded users and deletes a workspace after confirmation", async () => {
+    const id = suffix();
+    const ownerEmail = `offboard-owner-${id}@example.invalid`;
+    const reviewerEmail = `offboard-reviewer-${id}@example.invalid`;
+    const created = await registerClientProfile({
+      name: "Offboard Owner",
+      email: ownerEmail,
+      password: PASSWORD,
+      orgName: `Offboard Workspace ${id}`,
+    });
+    try {
+      await run("UPDATE users SET email_verified_at = ? WHERE id = ?", new Date().toISOString(), created.userId);
+      const ownerAuth = await userFor(ownerEmail);
+      await createUser(ownerAuth, { email: reviewerEmail, name: "Offboard Reviewer", role: "reviewer", password: PASSWORD });
+      const reviewerAuth = await userFor(reviewerEmail);
+      const reviewerLogin = await login(reviewerEmail, PASSWORD, "127.0.0.1", "vitest");
+      expect(reviewerLogin.userId).toBe(reviewerAuth.id);
+      await expect(deleteOwnAccount(reviewerAuth, "Wrong-Password-2026!")).rejects.toMatchObject({ status: 422 });
+      await deleteOwnAccount(reviewerAuth, PASSWORD);
+      const anonymised = await one<{ email: string; name: string; is_active: number }>(
+        "SELECT email, name, is_active FROM users WHERE id = ?", reviewerAuth.id,
+      );
+      expect(anonymised).toEqual({ email: `deleted-${reviewerAuth.id}@deleted.invalid`, name: "Deleted user", is_active: 0 });
+      expect(await all<{ id: string }>("SELECT id FROM sessions WHERE user_id = ?", reviewerAuth.id)).toHaveLength(0);
+
+      await expect(deleteWorkspace(ownerAuth, { password: "Wrong-Password-2026!", confirmSlug: created.orgSlug })).rejects.toMatchObject({ status: 422 });
+      await expect(deleteWorkspace(ownerAuth, { password: PASSWORD, confirmSlug: "wrong-slug" })).rejects.toMatchObject({ status: 422 });
+      await deleteWorkspace(ownerAuth, { password: PASSWORD, confirmSlug: created.orgSlug });
+      expect(await one<{ id: string }>("SELECT id FROM orgs WHERE id = ?", created.orgId)).toBeUndefined();
+      expect(await all<{ id: string }>("SELECT id FROM users WHERE org_id = ?", created.orgId)).toHaveLength(0);
+    } finally {
+      await deleteOrg(created.orgId);
     }
   });
 

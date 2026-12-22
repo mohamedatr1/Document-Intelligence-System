@@ -5,6 +5,7 @@ import { recordAudit } from "../observability/audit";
 import { normalizeEmail, validateName, validateNewPassword } from "./user-admin";
 
 const RESET_TOKEN_TTL_MINUTES = 30;
+const VERIFY_TOKEN_TTL_MINUTES = 24 * 60;
 const DEFAULT_RETENTION = JSON.stringify({ retentionDays: 365, autoDeleteRejected: false });
 
 function slugifyWorkspace(name: string): string {
@@ -42,7 +43,7 @@ function validateWorkspaceName(value: string): string {
 export async function registerClientProfile(
   input: { name: string; email: string; password: string; orgName: string },
   ip?: string | null,
-): Promise<{ orgId: string; orgSlug: string; userId: string; email: string }> {
+): Promise<{ orgId: string; orgSlug: string; userId: string; email: string; verificationToken: string; verificationExpiresAt: string }> {
   const email = normalizeEmail(input.email);
   const name = validateName(input.name);
   const orgName = validateWorkspaceName(input.orgName ?? "");
@@ -54,6 +55,8 @@ export async function registerClientProfile(
   const userId = newId("usr");
   const orgSlug = await uniqueOrgSlug(orgName);
   const createdAt = nowIso();
+  const verificationToken = randomToken(32);
+  const verificationExpiresAt = isoPlusMs(VERIFY_TOKEN_TTL_MINUTES * 60_000);
   await withTransaction(async () => {
     await run("INSERT INTO orgs (id, name, slug, created_at) VALUES (?,?,?,?)", orgId, orgName, orgSlug, createdAt);
     await run(
@@ -64,6 +67,10 @@ export async function registerClientProfile(
       "INSERT INTO org_settings (org_id, key, value_json, updated_at) VALUES (?,?,?,?)",
       orgId, "retention", DEFAULT_RETENTION, createdAt,
     );
+    await run(
+      "INSERT INTO email_verification_tokens (id, user_id, org_id, token_hash, expires_at, used_at, created_at, requested_ip) VALUES (?,?,?,?,?,NULL,?,?)",
+      newId("evt"), userId, orgId, sha256Hex(verificationToken), verificationExpiresAt, createdAt, ip ?? null,
+    );
   });
   await recordAudit({
     orgId,
@@ -71,10 +78,87 @@ export async function registerClientProfile(
     action: "auth.profile_created",
     entityType: "user",
     entityId: userId,
-    metadata: { email, orgName, orgSlug, role: "owner" },
+    metadata: { email, orgName, orgSlug, role: "owner", emailVerified: false },
     ip: ip ?? null,
   });
-  return { orgId, orgSlug, userId, email };
+  return { orgId, orgSlug, userId, email, verificationToken, verificationExpiresAt };
+}
+
+export async function createEmailVerificationToken(
+  input: { email: string },
+  ip?: string | null,
+): Promise<{ token: string; expiresAt: string; user: { id: string; orgId: string; name: string; email: string } } | null> {
+  const email = normalizeEmail(input.email);
+  const user = await one<{ id: string; org_id: string; name: string; email: string }>(
+    "SELECT id, org_id, name, email FROM users WHERE lower(email) = lower(?) AND is_active = 1 AND email_verified_at IS NULL",
+    email,
+  );
+  if (!user) return null;
+  const token = randomToken(32);
+  const tokenHash = sha256Hex(token);
+  const createdAt = nowIso();
+  const expiresAt = isoPlusMs(VERIFY_TOKEN_TTL_MINUTES * 60_000);
+  await withTransaction(async () => {
+    await run("UPDATE email_verification_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL", createdAt, user.id);
+    await run(
+      "INSERT INTO email_verification_tokens (id, user_id, org_id, token_hash, expires_at, used_at, created_at, requested_ip) VALUES (?,?,?,?,?,NULL,?,?)",
+      newId("evt"), user.id, user.org_id, tokenHash, expiresAt, createdAt, ip ?? null,
+    );
+  });
+  await recordAudit({
+    orgId: user.org_id,
+    actor: { type: "system" },
+    action: "auth.email_verification_requested",
+    entityType: "user",
+    entityId: user.id,
+    metadata: { email: user.email },
+    ip: ip ?? null,
+  });
+  return { token, expiresAt, user: { id: user.id, orgId: user.org_id, name: user.name, email: user.email } };
+}
+
+export async function verifyEmailWithToken(
+  token: string,
+  ip?: string | null,
+): Promise<{ ok: true; userId: string; orgId: string; alreadyVerified: boolean }> {
+  if (typeof token !== "string" || token.trim().length < 20 || token.length > 200) {
+    throw errors.validation("This verification link is invalid or has expired");
+  }
+  const tokenHash = sha256Hex(token.trim());
+  const now = nowIso();
+  const outcome = await withTransaction(async () => {
+    const match = await one<{
+      id: string; user_id: string; org_id: string; expires_at: string; used_at: string | null; email_verified_at: string | null;
+    }>(
+      `SELECT t.id, t.user_id, t.org_id, t.expires_at, t.used_at, u.email_verified_at
+       FROM email_verification_tokens t
+       JOIN users u ON u.id = t.user_id
+       WHERE t.token_hash = ? AND u.is_active = 1`,
+      tokenHash,
+    );
+    if (!match || match.expires_at <= now) throw errors.validation("This verification link is invalid or has expired");
+    if (match.email_verified_at) {
+      await run("UPDATE email_verification_tokens SET used_at = COALESCE(used_at, ?) WHERE id = ?", now, match.id);
+      return { userId: match.user_id, orgId: match.org_id, alreadyVerified: true };
+    }
+    if (match.used_at) throw errors.validation("This verification link is invalid or has expired");
+    await run("UPDATE email_verification_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL", now, match.id);
+    await run("UPDATE users SET email_verified_at = ? WHERE id = ? AND org_id = ?", now, match.user_id, match.org_id);
+    await run("UPDATE email_verification_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL", now, match.user_id);
+    return { userId: match.user_id, orgId: match.org_id, alreadyVerified: false };
+  });
+  if (!outcome.alreadyVerified) {
+    await recordAudit({
+      orgId: outcome.orgId,
+      actor: { type: "user", id: outcome.userId },
+      action: "auth.email_verified",
+      entityType: "user",
+      entityId: outcome.userId,
+      metadata: { method: "email-link" },
+      ip: ip ?? null,
+    });
+  }
+  return { ok: true, ...outcome };
 }
 
 export async function requestPasswordReset(

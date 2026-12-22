@@ -505,5 +505,26 @@ CREATE INDEX idx_password_reset_user ON password_reset_tokens(user_id);
 CREATE INDEX idx_password_reset_expires ON password_reset_tokens(expires_at);
 `,
   },
+  {
+    version: 7,
+    name: "email-verification-and-mfa-skip-window",
+    sql: /* sql */ `
+ALTER TABLE users ADD COLUMN email_verified_at TEXT;
+ALTER TABLE users ADD COLUMN mfa_skip_expires_at TEXT;
+UPDATE users SET email_verified_at = created_at WHERE email_verified_at IS NULL;
+CREATE TABLE email_verification_tokens (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL,
+  requested_ip TEXT
+);
+CREATE INDEX idx_email_verification_user ON email_verification_tokens(user_id);
+CREATE INDEX idx_email_verification_expires ON email_verification_tokens(expires_at);
+`,
+  },
 ];
 

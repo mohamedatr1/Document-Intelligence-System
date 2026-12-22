@@ -76,6 +76,7 @@ export const config = {
     : path.resolve(/* turbopackIgnore: true */ root, "benchmark", "runs"),
   maxUploadBytes: Number(env("DOC_INTEL_MAX_UPLOAD_MB", "25")) * 1024 * 1024,
   maxPdfPages: Number(env("DOC_INTEL_MAX_PDF_PAGES", "60")),
+  maxOcrPages: Number(env("DOC_INTEL_MAX_OCR_PAGES", process.env.VERCEL ? "10" : "60")),
   ocrMaxPixels: 40_000_000,
   sessionTtlHours: Number(env("DOC_INTEL_SESSION_TTL_HOURS", "12")),
   sessionIdleMinutes: Number(env("DOC_INTEL_SESSION_IDLE_MINUTES", "30")),
@@ -102,6 +103,8 @@ export const config = {
     encryptionKey: env("DOC_INTEL_ENCRYPTION_KEY", ""),
     approvalSigningKey: env("DOC_INTEL_APPROVAL_SIGNING_KEY", ""),
     mfaRequiredForAdmins: env("DOC_INTEL_REQUIRE_MFA_FOR_ADMINS", "false") === "true",
+    allowMfaSkip: env("DOC_INTEL_ALLOW_MFA_SKIP", "false") === "true",
+    mfaSkipHours: Math.min(168, Math.max(1, Number(env("DOC_INTEL_MFA_SKIP_HOURS", "24")) || 24)),
     // Secure by default in production; explicitly false only for local HTTP development.
     cookieSecure: process.env.DOC_INTEL_COOKIE_SECURE === undefined
       ? process.env.NODE_ENV === "production"
@@ -113,6 +116,11 @@ export const config = {
       .filter(Boolean),
     maxBatchBytes: Number(env("DOC_INTEL_MAX_BATCH_MB", "100")) * 1024 * 1024,
     allowInsecureLoopback: env("DOC_INTEL_ALLOW_INSECURE_LOOPBACK", "false") === "true",
+  },
+  quotas: {
+    maxDocumentsPerMonth: Math.max(1, Number(env("DOC_INTEL_QUOTA_DOCS_PER_MONTH", "500")) || 500),
+    maxStorageBytes: Math.max(1, Number(env("DOC_INTEL_QUOTA_STORAGE_MB", "2048")) || 2048) * 1024 * 1024,
+    maxMembers: Math.max(1, Number(env("DOC_INTEL_QUOTA_MAX_MEMBERS", "20")) || 20),
   },
   buildId: env("DOC_INTEL_BUILD_ID", "1.0.0"),
 } as const;

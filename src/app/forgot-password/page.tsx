@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ForgotPasswordForm } from "@/components/forgot-password-form";
+import { LegalLinks } from "@/components/legal-links";
 
 export default function ForgotPasswordPage() {
   return (
@@ -20,6 +21,7 @@ export default function ForgotPasswordPage() {
             Remembered it? <Link className="text-accent hover:underline" href="/login">Back to sign in</Link>
           </p>
         </div>
+        <LegalLinks className="mt-6 justify-center" />
       </div>
     </div>
   );

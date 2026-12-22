@@ -9,6 +9,7 @@ import { newId, nowIso, safeJsonParse, sha256Hex } from "../util";
 import { validateUpload, type ValidatedFile } from "./file-validation";
 import { enqueuePipelineRun } from "../pipeline/queue";
 import { publishJob } from "../pipeline/queue-transport";
+import { assertIngestQuota } from "../org-quotas";
 
 export type IngestResult = {
   documentId: string;
@@ -156,6 +157,7 @@ export async function ingestDocument(input: IngestInput): Promise<IngestResult> 
     return result;
   }
 
+  await assertIngestQuota(input.orgId, file.size, true);
   const blob = await putBlob(file.bytes, file.mime, "original");
   const documentId = newId("doc");
   const versionId = newId("dvr");
@@ -249,6 +251,7 @@ async function ingestNewVersion(input: IngestInput, file: ValidatedFile, idempot
   const maxVersion = (await one<{ v: number | null }>("SELECT MAX(version_no) v FROM document_versions WHERE document_id = ?", doc.id))?.v ?? 0;
 
   // New version of an approved document requires review again; never inherit approval.
+  await assertIngestQuota(input.orgId, file.size, false);
   const blob = await putBlob(file.bytes, file.mime, "original");
   const versionId = newId("dvr");
   const now = nowIso();

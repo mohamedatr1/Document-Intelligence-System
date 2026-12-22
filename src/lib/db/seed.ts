@@ -108,8 +108,8 @@ export async function seed({ withApiKey = false }: { withApiKey?: boolean } = {}
     const id = newId("usr");
     const hash = await hashPassword(DEMO_PASSWORD);
     await run(
-      "INSERT INTO users (id, org_id, email, name, password_hash, role, is_active, created_at) VALUES (?,?,?,?,?,?,?,?)",
-      id, org.id, u.email, u.name, hash, u.role, 1, now,
+      "INSERT INTO users (id, org_id, email, name, password_hash, role, is_active, email_verified_at, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+      id, org.id, u.email, u.name, hash, u.role, 1, now, now,
     );
     users.push({ id, email: u.email, password: DEMO_PASSWORD, role: u.role, orgSlug: u.orgSlug });
   }
@@ -177,9 +177,10 @@ export async function bootstrapOwnerFromEnv(): Promise<{ created: boolean; orgSl
 
   const userId = newId("usr");
   const passwordHash = await hashPassword(password);
+  const createdAt = nowIso();
   await run(
-    "INSERT INTO users (id, org_id, email, name, password_hash, role, is_active, must_change_password, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-    userId, org.id, email, name.slice(0, 120), passwordHash, "owner", 1, 0, nowIso(),
+    "INSERT INTO users (id, org_id, email, name, password_hash, role, is_active, must_change_password, email_verified_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+    userId, org.id, email, name.slice(0, 120), passwordHash, "owner", 1, 0, createdAt, createdAt,
   );
   await run(
     "INSERT INTO org_settings (org_id, key, value_json, updated_at) VALUES (?,?,?,?) ON CONFLICT(org_id, key) DO NOTHING",

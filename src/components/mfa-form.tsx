@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-export function MfaForm({ mode }: { mode: "verify" | "setup" }) {
+export function MfaForm({ mode, allowSkip = false }: { mode: "verify" | "setup"; allowSkip?: boolean }) {
   const router = useRouter();
   const [code, setCode] = useState("");
   const [secret, setSecret] = useState<string | null>(null);
@@ -133,13 +133,13 @@ export function MfaForm({ mode }: { mode: "verify" | "setup" }) {
       <button className="btn btn-primary w-full" type="submit" disabled={busy || (mode === "setup" && !secret)}>
         {busy ? "Verifying…" : secret ? "Confirm authenticator" : "Verify and continue"}
       </button>
-      {mode === "setup" ? (
+      {mode === "setup" && allowSkip ? (
         <div className="space-y-2 border-t border-ink-200 pt-4">
           <button className="btn w-full" type="button" onClick={skip} disabled={busy}>
             Skip for now
           </button>
           <p className="text-center text-[0.72rem] text-ink-400">
-            You can enable two-step verification later in Settings. You will be asked again on your next sign-in.
+            Skip is limited to this onboarding window and you will be prompted again when it expires. Enable two-step verification anytime in Settings.
           </p>
         </div>
       ) : null}

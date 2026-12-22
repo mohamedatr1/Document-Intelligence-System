@@ -81,6 +81,10 @@ export async function inspectDocument(bytes: Buffer, mime: string): Promise<Insp
   if (textResult.numPages > config.maxPdfPages) {
     throw new DocumentInspectionError(`PDF has ${textResult.numPages} pages; the limit is ${config.maxPdfPages}`);
   }
+  const ocrCandidatePages = textResult.pages.filter((page) => collapseWhitespace(page.text).length < MIN_TEXT_CHARS).length;
+  if (ocrCandidatePages > config.maxOcrPages) {
+    throw new DocumentInspectionError(`PDF has ${ocrCandidatePages} image-only pages requiring OCR; this deployment supports up to ${config.maxOcrPages} OCR pages per document. Split the file or raise DOC_INTEL_MAX_OCR_PAGES.`);
+  }
   for (const page of textResult.pages) {
     const estimatedPixels = Math.ceil(page.width * 2.4) * Math.ceil(page.height * 2.4);
     if (estimatedPixels > config.ocrMaxPixels) {

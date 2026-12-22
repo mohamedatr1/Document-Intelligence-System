@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getPageUserAllowPending } from "@/lib/auth/page-auth";
 import { requiresMfaEnrollment } from "@/lib/auth/session";
+import { config } from "@/lib/config";
 import { MfaForm } from "@/components/mfa-form";
 
 export default async function MfaPage() {
@@ -28,13 +29,13 @@ export default async function MfaPage() {
               <p className="mb-5 text-[0.8rem] text-ink-500">
                 Your role requires multi-factor authentication for {user.email}. Add an authenticator app, confirm a code, and save your recovery codes.
               </p>
-              <MfaForm mode="setup" />
+              <MfaForm mode="setup" allowSkip={config.security.allowMfaSkip} />
             </>
           ) : (
             <>
               <h2 className="section-title mb-1">Verify it&apos;s you</h2>
               <p className="mb-5 text-[0.8rem] text-ink-500">Enter the 6-digit authenticator code for {user.email}, or use a recovery code.</p>
-              <MfaForm mode="verify" />
+              <MfaForm mode="verify" allowSkip={false} />
             </>
           )}
         </div>

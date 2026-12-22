@@ -25,6 +25,7 @@ export type AuthUser = {
   mfaVerified: boolean;
   mfaEnabled: boolean;
   mfaEnrollmentSkipped: boolean;
+  mfaSkipActive: boolean;
 };
 
 type SessionRow = {
@@ -41,6 +42,7 @@ type SessionRow = {
   mfa_verified: number;
   mfa_enrollment_skipped: number;
   totp_confirmed_at: string | null;
+  mfa_skip_expires_at: string | null;
   is_active: number;
   must_change_password: number;
 };
@@ -56,10 +58,10 @@ export function adminMfaEnforced(role: Role, enforced: boolean = config.security
 }
 
 export function requiresMfaEnrollment(
-  user: Pick<AuthUser, "role" | "mfaEnabled"> & { mfaEnrollmentSkipped?: boolean },
+  user: Pick<AuthUser, "role" | "mfaEnabled"> & { mfaEnrollmentSkipped?: boolean; mfaSkipActive?: boolean },
   enforced: boolean = config.security.mfaRequiredForAdmins,
 ): boolean {
-  return adminMfaEnforced(user.role, enforced) && !user.mfaEnabled && !user.mfaEnrollmentSkipped;
+  return adminMfaEnforced(user.role, enforced) && !user.mfaEnabled && !user.mfaSkipActive;
 }
 
 export async function createSession(userId: string, orgId: string, ip?: string, userAgent?: string, mfaVerified = true): Promise<{ token: string; expiresAt: string }> {
@@ -123,8 +125,8 @@ export async function login(email: string, password: string, ip?: string, userAg
   if (attempt?.locked_until && new Date(attempt.locked_until).getTime() > Date.now()) {
     throw errors.rateLimited("Too many failed sign-in attempts. Try again later.");
   }
-  const row = await one<{ id: string; org_id: string; password_hash: string; is_active: number; role: Role; totp_confirmed_at: string | null }>(
-    "SELECT id, org_id, password_hash, is_active, role, totp_confirmed_at FROM users WHERE lower(email) = lower(?)",
+  const row = await one<{ id: string; org_id: string; password_hash: string; is_active: number; role: Role; totp_confirmed_at: string | null; email_verified_at: string | null; mfa_skip_expires_at: string | null }>(
+    "SELECT id, org_id, password_hash, is_active, role, totp_confirmed_at, email_verified_at, mfa_skip_expires_at FROM users WHERE lower(email) = lower(?)",
     normalizedEmail,
   );
   // Always run a hash comparison to reduce user enumeration timing signal.
@@ -135,7 +137,11 @@ export async function login(email: string, password: string, ip?: string, userAg
     throw errors.unauthorized("Invalid email or password");
   }
   await run("DELETE FROM login_attempts WHERE email = ? AND ip = ?", key.email, key.ip);
-  const mfaRequired = Boolean(row.totp_confirmed_at) || adminMfaEnforced(row.role);
+  if (!row.email_verified_at) {
+    throw errors.forbidden("Please verify your email address before signing in. Request a new verification email from the sign-in page.");
+  }
+  const skipActive = Boolean(row.mfa_skip_expires_at && new Date(row.mfa_skip_expires_at).getTime() > Date.now());
+  const mfaRequired = Boolean(row.totp_confirmed_at) || (adminMfaEnforced(row.role) && !skipActive);
   const session = await createSession(row.id, row.org_id, ip, userAgent, !mfaRequired);
   return { ...session, mfaRequired, userId: row.id };
 }
@@ -173,25 +179,39 @@ export async function confirmTotpEnrollment(user: AuthUser, code: string): Promi
   if (!secret || !verifyTotp(secret, code)) throw errors.validation("Invalid authenticator code");
   const codes = generateRecoveryCodes(8);
   await run(
-    "UPDATE users SET totp_confirmed_at=?, recovery_codes_hash=? WHERE id=? AND org_id=?",
+    "UPDATE users SET totp_confirmed_at=?, recovery_codes_hash=?, mfa_skip_expires_at=NULL WHERE id=? AND org_id=?",
     nowIso(), hashRecoveryCodes(codes), user.id, user.orgId,
   );
   await run("UPDATE sessions SET mfa_verified=1 WHERE id=?", user.sessionId);
   return { ok: true, recoveryCodes: codes };
 }
 
-export async function skipMfaEnrollment(user: AuthUser, enforced: boolean = config.security.mfaRequiredForAdmins): Promise<{ ok: true }> {
+export async function skipMfaEnrollment(
+  user: AuthUser,
+  opts: { enforced?: boolean; allowSkip?: boolean; skipHours?: number } = {},
+): Promise<{ ok: true; expiresAt: string }> {
+  const enforced = opts.enforced ?? config.security.mfaRequiredForAdmins;
+  const allowSkip = opts.allowSkip ?? config.security.allowMfaSkip;
+  const skipHours = Math.min(168, Math.max(1, opts.skipHours ?? config.security.mfaSkipHours));
   if (user.mustChangePassword) throw errors.validation("Change your temporary password before continuing");
+  if (!allowSkip) throw errors.forbidden("Skipping two-step verification is disabled");
   if (user.mfaEnabled) throw errors.forbidden("Two-step verification is already enabled for this account");
-  if (user.mfaEnrollmentSkipped) return { ok: true };
-  if (!requiresMfaEnrollment(user, enforced)) {
+  if (user.mfaEnrollmentSkipped && user.mfaSkipActive) {
+    const existing = await one<{ mfa_skip_expires_at: string | null }>("SELECT mfa_skip_expires_at FROM users WHERE id = ? AND org_id = ?", user.id, user.orgId);
+    return { ok: true, expiresAt: existing?.mfa_skip_expires_at ?? nowIso() };
+  }
+  if (!adminMfaEnforced(user.role, enforced)) {
     throw errors.validation("Two-step verification setup is not required for this account");
   }
+  const expiresAt = isoPlusMs(skipHours * 3600_000);
   await withTransaction(async () => {
-    await run("UPDATE sessions SET mfa_enrollment_skipped = 1, mfa_verified = 1 WHERE id = ? AND user_id = ?", user.sessionId, user.id);
     await run(
-      "UPDATE users SET totp_secret_encrypted = NULL, recovery_codes_hash = NULL WHERE id = ? AND org_id = ? AND totp_confirmed_at IS NULL",
-      user.id, user.orgId,
+      "UPDATE sessions SET mfa_enrollment_skipped = 1, mfa_verified = 1 WHERE id = ? AND user_id = ?",
+      user.sessionId, user.id,
+    );
+    await run(
+      "UPDATE users SET mfa_skip_expires_at = ?, totp_secret_encrypted = NULL, recovery_codes_hash = NULL WHERE id = ? AND org_id = ? AND totp_confirmed_at IS NULL",
+      expiresAt, user.id, user.orgId,
     );
   });
   await recordAudit({
@@ -200,9 +220,9 @@ export async function skipMfaEnrollment(user: AuthUser, enforced: boolean = conf
     action: "auth.mfa_enrollment_skipped",
     entityType: "session",
     entityId: user.sessionId,
-    metadata: { role: user.role, scope: "current-session" },
+    metadata: { role: user.role, scope: "time-limited", expiresAt },
   });
-  return { ok: true };
+  return { ok: true, expiresAt };
 }
 
 export async function verifyMfaForSession(sessionId: string, userId: string, orgId: string, code: string): Promise<{ ok: true }> {
@@ -250,7 +270,7 @@ export async function getSessionUser(): Promise<AuthUser | null> {
   const tokenHash = sha256Hex(token);
   const row = await one<SessionRow>(
     `SELECT s.id AS session_id, s.user_id, s.org_id, s.expires_at, s.last_seen_at, s.mfa_verified, s.mfa_enrollment_skipped,
-            u.email, u.name, u.role, u.is_active, u.must_change_password, u.totp_confirmed_at,
+            u.email, u.name, u.role, u.is_active, u.must_change_password, u.totp_confirmed_at, u.mfa_skip_expires_at,
             o.name AS org_name, o.slug AS org_slug
      FROM sessions s
      JOIN users u ON u.id = s.user_id
@@ -282,6 +302,7 @@ export async function getSessionUser(): Promise<AuthUser | null> {
     mfaVerified: row.mfa_verified === 1,
     mfaEnabled: Boolean(row.totp_confirmed_at),
     mfaEnrollmentSkipped: row.mfa_enrollment_skipped === 1,
+    mfaSkipActive: Boolean(row.mfa_skip_expires_at && new Date(row.mfa_skip_expires_at).getTime() > nowMs),
   };
 }
 

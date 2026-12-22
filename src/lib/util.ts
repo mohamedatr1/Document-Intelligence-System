@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 export type IdPrefix =
   | "org" | "usr" | "ses" | "blb" | "doc" | "dvr" | "pg"
   | "run" | "job" | "att" | "xrun" | "fld" | "evd"
-  | "val" | "rev" | "apr" | "aud" | "eval" | "case" | "key" | "cat" | "sch" | "met" | "prt";
+  | "val" | "rev" | "apr" | "aud" | "eval" | "case" | "key" | "cat" | "sch" | "met" | "prt" | "evt";
 
 export function newId(prefix: IdPrefix): string {
   return `${prefix}_${crypto.randomBytes(12).toString("hex")}`;

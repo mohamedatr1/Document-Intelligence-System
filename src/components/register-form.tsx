@@ -38,7 +38,7 @@ export function RegisterForm() {
         setError(data?.error?.message ?? "Could not create your profile");
         return;
       }
-      router.push("/login?registered=1");
+      router.push("/verify-email?sent=1");
       router.refresh();
     } catch {
       setError("Network error while creating your profile. Please retry.");

@@ -15,8 +15,9 @@ Built as a Vercel-native Next.js application with Neon Postgres, private Vercel 
 - **Extract** with a deterministic rule engine (offline default, used by tests and production) or an optional OpenAI-compatible adapter (disabled in production). Output is constrained by strict Zod schemas.
 - **Trace** every field to a page, a verified quote and a bounding box. A quote that cannot be found is reported as unsupported, never as verified.
 - **Validate** with rules independent of extraction: required fields, totals reconciliation, line math, date order, duplicates, evidence support, OCR quality and prompt-injection indicators.
-- **Register** self-service client profiles, each in an isolated workspace, with emailed password reset links through Resend SMTP. Admins can defer two-step enrollment for the current session with “Skip for now”; future sign-ins still prompt until enrollment.
+- **Register** self-service client profiles, each in an isolated workspace, with email verification, per-workspace document/storage/member quotas, and emailed password reset links through Resend SMTP. MFA setup can be deferred only when explicitly enabled and only for a time-limited window.
 - **Review** in a purpose-built workspace: page viewer with evidence highlights, field-level approve/correct/reject, ordered review workflow, document approval gate and immutable approval snapshots.
+- **Offboard** with session revocation, self-service account anonymisation/deletion, owner workspace deletion, and documented audit/retention guidance.
 - **Operate** through a durable lease-based queue with retries, backoff, dead-letter handling, crash recovery, cancellation and reprocessing.
 - **Measure** extraction quality with a reproducible synthetic benchmark (17 cases) executed through the real pipeline.
 
@@ -94,7 +95,7 @@ neutralisation, generic 500 errors with a correlation id, and an unauthenticated
 
 ```bash
 npm run typecheck
-npm run test            # 96 tests, 12 files
+npm run test            # 98 tests, 12 files
 npm run test:e2e        # 3 browser tests (builds first)
 npm run bench:run       # prints measured metrics, writes benchmark/runs/<id>.json
 npm run release:check
@@ -107,6 +108,10 @@ Current results (actual executed runs, synthetic dataset, offline provider): fie
 | Document | Contents |
 |---|---|
 | [docs/VERCEL_DEPLOYMENT.md](docs/VERCEL_DEPLOYMENT.md) | Vercel architecture, environment variables, domain DNS, queue/cron setup, limits |
+| [docs/BACKUP_RECOVERY.md](docs/BACKUP_RECOVERY.md) | Tested PostgreSQL/Vercel Blob backup and restore runbook + key escrow checklist |
+| [docs/OCR_QUALITY.md](docs/OCR_QUALITY.md) | Synthetic OCR measurements, limitations and real-client-scan evaluation procedure |
+| [docs/MONITORING.md](docs/MONITORING.md) | Health probes, alert signals, cost/usage monitoring and load-test baseline |
+| [Privacy](/privacy) · [Terms](/terms) · [Data retention](/data-retention) · [DPA](/dpa) | Client-facing legal and retention templates |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Runbook: recovery, worker separation, retention, scaling limits |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System design, domain model, pipeline, queue, security boundaries (original local design; see Vercel deployment notes) |
 | [docs/ADRS.md](docs/ADRS.md) | Architecture decision records with alternatives and consequences (original local design) |
@@ -129,7 +134,9 @@ Current results (actual executed runs, synthetic dataset, offline provider): fie
   documents stay offline by default.
 - OCR ships with English language data in `assets/tessdata`. German/French/Spanish label
   lexicons work for digital text; OCR in those languages requires adding traineddata and
-  updating `DOC_INTEL_OCR_LANGS`.
+  updating `DOC_INTEL_OCR_LANGS`. Synthetic OCR results are recorded in `docs/OCR_QUALITY.md`;
+  real client scans still require sample-based quality evaluation. Image-only OCR pages are
+  capped (default 10 on Vercel) to avoid the 300-second function limit.
 - The live model adapter is implemented and schema-constrained; historical benchmark runs
   against OpenCode Go measured **93.79% and 90.08%** field accuracy, 96–97% evidence support and
   30.5–106.7 s p95. Line-item recall is inconsistent, so the deterministic extractor is the
@@ -140,12 +147,17 @@ Current results (actual executed runs, synthetic dataset, offline provider): fie
 - Approvals are HMAC-signed when `DOC_INTEL_APPROVAL_SIGNING_KEY` is set (in addition to the
   snapshot hash); an external trust anchor / PKI remains out of scope.
 - No SSO/SCIM. TOTP MFA with recovery codes is built in (`/settings/mfa`) and enforced for admins
-  in production (`DOC_INTEL_REQUIRE_MFA_FOR_ADMINS=true`); the setup screen offers a
-  session-scoped “Skip for now” option, and the prompt returns on the next sign-in until
-  enrollment. Password-reset email is sent through Resend SMTP (`RESEND_API_KEY`, `EMAIL_FROM`).
-  Legacy local backup/verify scripts (`npm run backup`) remain SQLite-era utilities and are not
-  part of the Vercel backup path; use Neon backups/PITR and Vercel Blob durability, and test
-  restores.
+  in production (`DOC_INTEL_REQUIRE_MFA_FOR_ADMINS=true`). “Skip for now” is disabled by default;
+  when explicitly enabled with `DOC_INTEL_ALLOW_MFA_SKIP=true`, it is time-limited by
+  `DOC_INTEL_MFA_SKIP_HOURS` and audited. Password-reset and verification email are sent through
+  Resend SMTP (`RESEND_API_KEY`, `EMAIL_FROM`). Use `docs/BACKUP_RECOVERY.md` for tested
+  PostgreSQL/Blob backup and restore steps and mandatory key escrow; legacy `npm run backup`
+  remains a local SQLite-era utility.
+- Legal pages (`/privacy`, `/terms`, `/data-retention`, `/dpa`) are templates: complete the
+  bracketed entity/address/jurisdiction/contact details and obtain legal review before
+  commercial launch. External uptime/error-alerting accounts and monitoring alerts still need to
+  be configured by the operator; `/api/health/ready` and `npm run load:test` provide the
+  technical hooks and baseline.
 
 ## Licence and synthetic data
 

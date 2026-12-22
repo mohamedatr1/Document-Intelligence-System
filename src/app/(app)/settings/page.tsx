@@ -7,6 +7,8 @@ import { Card, PageHeader, formatDate, formatPercent } from "@/components/ui";
 import { StatusBadge } from "@/components/status-badge";
 import { ApiKeyManager, RetentionForm } from "@/components/settings-forms";
 import { UserManager } from "@/components/user-manager";
+import { DangerZoneForm } from "@/components/danger-zone-form";
+import { getOrgQuota, getOrgUsage } from "@/lib/org-quotas";
 import { getSchemasSummary } from "@/lib/extraction/schema-summary";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +24,8 @@ export default async function SettingsPage() {
   const settings = (await orgSettings(user.orgId)) as { retention?: { retentionDays?: number } };
   const storage = storageInfo();
   const workers = isAdmin ? await listWorkers() : [];
+  const quota = isAdmin ? await getOrgQuota(user.orgId) : null;
+  const usage = isAdmin ? await getOrgUsage(user.orgId) : null;
 
   return (
     <>
@@ -132,6 +136,40 @@ export default async function SettingsPage() {
             </ul>
           )}
           <p className="mt-2 text-[0.72rem] text-ink-500">Embedded worker runs with the app by default. For production-like separation, disable it with <span className="mono">DOC_INTEL_EMBEDDED_WORKER=false</span> and run <span className="mono">npm run worker</span>.</p>
+        </Card>
+
+        {isAdmin && quota && usage ? (
+          <Card>
+            <h2 className="section-title mb-3">Usage &amp; quotas</h2>
+            <dl className="space-y-1.5 text-[0.8rem]">
+              <div className="flex justify-between gap-3"><dt className="text-ink-500">Documents this month</dt><dd>{usage.documentsThisMonth} / {quota.maxDocumentsPerMonth}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-ink-500">Storage used</dt><dd>{(usage.storageBytes / 1024 / 1024).toFixed(2)} MB / {(quota.maxStorageBytes / 1024 / 1024).toFixed(0)} MB</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-ink-500">Active members</dt><dd>{usage.members} / {quota.maxMembers}</dd></div>
+            </dl>
+            <p className="mt-2 text-[0.72rem] text-ink-500">Quotas are enforced before upload, storage and member creation. Per-workspace overrides live in <span className="mono">org_settings.quota</span>.</p>
+          </Card>
+        ) : null}
+
+        <Card>
+          <h2 className="section-title mb-3">Danger zone</h2>
+          {user.role === "owner" ? (
+            <>
+              <p className="mb-3 text-[0.8rem] text-ink-600">
+                Permanently delete <strong>{user.orgName}</strong> and all documents, page images, members, API keys and audit history. This cannot be undone. Export audit history first if you need a copy; see the retention policy.
+              </p>
+              <DangerZoneForm mode="workspace" orgSlug={user.orgSlug} />
+            </>
+          ) : (
+            <>
+              <p className="mb-3 text-[0.8rem] text-ink-600">
+                Delete your account and revoke all sessions and API keys you created. Documents and audit history remain with {user.orgName}; your profile is anonymised.
+              </p>
+              <DangerZoneForm mode="account" orgSlug={user.orgSlug} />
+            </>
+          )}
+          <p className="mt-3 text-[0.72rem] text-ink-500">
+            <a className="text-accent hover:underline" href="/data-retention">Data retention &amp; offboarding</a>
+          </p>
         </Card>
 
         <Card className="lg:col-span-2">

@@ -15,8 +15,22 @@ This application runs as a Vercel-native deployment:
 - **Maintenance**: Vercel Cron calls `GET /api/maintenance/cron` daily at 03:00 UTC with
   `Authorization: Bearer $CRON_SECRET` to reclaim expired leases and apply retention.
 - **Self-service accounts**: `/register` creates an isolated workspace/organisation with the
-  registrant as owner. `/forgot-password` emails a 30-minute one-time reset link through Resend
-  SMTP (`smtp.resend.com:465`, user `resend`, password `RESEND_API_KEY`).
+  registrant as owner. Signup requires email verification (24-hour single-use link, resend
+  at `/verify-email`) before sign-in. `/forgot-password` emails a 30-minute one-time reset link
+  through Resend SMTP (`smtp.resend.com:465`, user `resend`, password `RESEND_API_KEY`).
+- **Abuse controls**: per-IP signup/reset rate limits, per-workspace monthly document, storage
+  and active-member quotas (defaults 500 docs / 2048 MB / 20 members; override per org via
+  `org_settings` key `quota`). Usage is shown in Settings → Usage & quotas.
+- **MFA skip policy**: MFA setup can only be deferred when `DOC_INTEL_ALLOW_MFA_SKIP=true`, and
+  only for `DOC_INTEL_MFA_SKIP_HOURS` hours. After expiry the user is prompted again. Set the
+  flag to `false` for normal operation.
+- **Offboarding**: non-owner users can delete/anonymise their own account; owners can
+  permanently delete the workspace with password + slug confirmation in Settings → Danger zone.
+- **Operations**: `/api/health/ready` checks DB connectivity and storage configuration for uptime
+  probes; run `npm run load:test` for a baseline smoke load test. See `docs/BACKUP_RECOVERY.md`
+  for tested Postgres/Blob backup and restore procedures and key-escrow requirements.
+- **Legal pages**: `/privacy`, `/terms`, `/data-retention`, `/dpa` (templates requiring legal
+  entity details and counsel review before commercial launch).
 - **OCR**: Tesseract.js runs in the function with bundled `assets/tessdata/eng.traineddata`.
 
 ## Required configuration
@@ -39,6 +53,12 @@ Set these in the Vercel project (Production, Preview and Development as appropri
 | `CRON_SECRET` | Shared secret sent by Vercel Cron |
 | `RESEND_API_KEY` | Resend API key used as the SMTP password for password-reset email |
 | `EMAIL_FROM` | Verified sender, e.g. `Document Intelligence <no-reply@mbattari.com>` |
+| `DOC_INTEL_ALLOW_MFA_SKIP` | Set `true` only for a time-limited onboarding grace window (default `false`) |
+| `DOC_INTEL_MFA_SKIP_HOURS` | Hours before skipped MFA setup is enforced again (default 24, capped at 168) |
+| `DOC_INTEL_QUOTA_DOCS_PER_MONTH` | Default monthly new-document quota per workspace (default 500) |
+| `DOC_INTEL_QUOTA_STORAGE_MB` | Default storage quota per workspace (default 2048 MB) |
+| `DOC_INTEL_QUOTA_MAX_MEMBERS` | Default active member quota per workspace (default 20) |
+| `DOC_INTEL_MAX_OCR_PAGES` | OCR page limit per document (default 10 on Vercel, 60 locally) |
 
 `vercel.json` declares the queue trigger (`experimentalTriggers` topic `docintel-pipeline`),
 function durations and the daily cron. `next.config.ts` traces the PDF.js worker,
@@ -94,6 +114,11 @@ The test runner forces `DOC_INTEL_BLOB_DRIVER=local`, `DOC_INTEL_QUEUE_MODE=inli
   plan with longer function durations.
 - Vercel Queues is used in its public beta form. Jobs remain durable in Postgres, so failed
   deliveries can be inspected and reclaimed.
+- OCR is English-only and synthetic QA results are in `docs/OCR_QUALITY.md`; real client scans
+  still require sample-based quality review before promising accuracy.
+- Do not replace the root Zoho MX records with Resend receiving MX records; disable Resend
+  receiving at the root domain and verify only sending (DKIM/SPF) if Resend marks the domain
+  pending because of the receiving MX record.
 - `npm run backup` / `verify-backup.ts` remain local SQLite-era utilities and are not part of
   the Vercel backup path. Use Neon backups/point-in-time recovery and Vercel Blob's
   durability; periodically test restore procedures.

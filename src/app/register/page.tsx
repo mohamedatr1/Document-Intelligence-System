@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth/session";
 import { RegisterForm } from "@/components/register-form";
+import { LegalLinks } from "@/components/legal-links";
 
 export default async function RegisterPage() {
   const user = await getSessionUser();
@@ -25,6 +26,7 @@ export default async function RegisterPage() {
             Already have an account? <Link className="text-accent hover:underline" href="/login">Sign in</Link>
           </p>
         </div>
+        <LegalLinks className="mt-6 justify-center" />
       </div>
     </div>
   );

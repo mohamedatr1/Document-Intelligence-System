@@ -5,6 +5,7 @@ import { recordAudit } from "../observability/audit";
 import { newId, nowIso, randomToken } from "../util";
 import { hashPassword, verifyPassword } from "./password";
 import { revokeUserSessions, roleAtLeast, type AuthUser, type Role } from "./session";
+import { assertMemberQuota } from "../org-quotas";
 
 const ROLES: Role[] = ["owner", "admin", "reviewer", "viewer"];
 const MIN_PASSWORD_LENGTH = 12;
@@ -73,12 +74,13 @@ export async function createUser(
 
   const existing = await one<{ id: string }>("SELECT id FROM users WHERE lower(email) = lower(?)", email);
   if (existing) throw errors.conflict("A user with this email already exists");
+  await assertMemberQuota(actor.orgId);
 
   const id = newId("usr");
   const now = nowIso();
   await run(
-    "INSERT INTO users (id, org_id, email, name, password_hash, role, is_active, must_change_password, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-    id, actor.orgId, email, name, passwordHash, role, 1, 1, now,
+    "INSERT INTO users (id, org_id, email, name, password_hash, role, is_active, must_change_password, email_verified_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+    id, actor.orgId, email, name, passwordHash, role, 1, 1, now, now,
   );
   await recordAudit({
     orgId: actor.orgId,

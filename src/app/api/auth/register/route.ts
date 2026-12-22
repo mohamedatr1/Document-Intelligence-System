@@ -1,6 +1,9 @@
-import { assertSameOrigin, clientIp, json, rateLimit, readJson } from "@/lib/http";
+import { config } from "@/lib/config";
 import { registerClientProfile } from "@/lib/auth/account";
+import { publicAppOrigin, sendEmailVerificationEmail } from "@/lib/email/account-emails";
+import { assertSameOrigin, clientIp, json, rateLimit, readJson } from "@/lib/http";
 import { errorResponse, errors } from "@/lib/errors";
+import { log } from "@/lib/observability/logging";
 
 export const runtime = "nodejs";
 
@@ -25,9 +28,22 @@ export async function POST(request: Request) {
       if ((err as { code?: string }).code === "23505") throw errors.conflict("An account with this email already exists");
       throw err;
     }
+    try {
+      await sendEmailVerificationEmail({
+        to: created.email,
+        name: body.name,
+        token: created.verificationToken,
+        origin: publicAppOrigin(request, config.security.publicOrigins),
+      });
+    } catch (err) {
+      log.error("email.verification_failed", {
+        errorName: err instanceof Error ? err.name : "UnknownError",
+        detail: err instanceof Error ? err.message.slice(0, 300) : "Unknown error",
+      });
+    }
     return json({
       ok: true,
-      message: "Profile created. Sign in to continue.",
+      message: "Profile created. Check your email to verify your account before signing in.",
       orgSlug: created.orgSlug,
     }, 201, { "cache-control": "no-store" });
   } catch (err) {

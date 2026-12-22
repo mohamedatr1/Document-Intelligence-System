@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ResetPasswordForm } from "@/components/reset-password-form";
+import { LegalLinks } from "@/components/legal-links";
 
 export default async function ResetPasswordPage({
   searchParams,
@@ -38,6 +39,7 @@ export default async function ResetPasswordPage({
             <Link className="text-accent hover:underline" href="/login">Back to sign in</Link>
           </p>
         </div>
+        <LegalLinks className="mt-6 justify-center" />
       </div>
     </div>
   );
