@@ -47,8 +47,11 @@ Tesseract.js runtime packages and OCR traineddata into the serverless bundle.
 
    ```bash
    npx vercel env pull .env.production.local --environment=production
-   npx tsx scripts/bootstrap-admin.ts   # with BOOTSTRAP_* set; owner is created with must_change_password=1
+   node --env-file=.env.production.local --import tsx scripts/bootstrap-admin.ts
+   # with BOOTSTRAP_ORG_SLUG/NAME, BOOTSTRAP_OWNER_EMAIL/NAME/PASSWORD set
    ```
+
+   The script creates the owner with `must_change_password=1`.
 
 4. The owner signs in, rotates the temporary password, and enrolls TOTP MFA before the
    workspace opens.
