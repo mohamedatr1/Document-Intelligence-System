@@ -1,9 +1,10 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { login, requireApiScope, beginTotpEnrollment, confirmTotpEnrollment, verifyMfaForSession } from "@/lib/auth/session";
-import { totpCode } from "@/lib/auth/totp";
+import { login, requireApiScope, beginTotpEnrollment, confirmTotpEnrollment, verifyMfaForSession, assertMfaSatisfied, adminMfaEnforced, requiresMfaEnrollment } from "@/lib/auth/session";
+import { consumeRecoveryCode, generateRecoveryCodes, hashRecoveryCodes, totpCode } from "@/lib/auth/totp";
 import { changeOwnPassword, createUser, resetUserPassword, setUserActive } from "@/lib/auth/user-admin";
 import { one } from "@/lib/db/client";
 import { assertSeedModeAllowed } from "@/lib/db/seed";
+import { config } from "@/lib/config";
 import { buildApprovedFieldsCsv, csvEscape } from "@/lib/export/csv";
 import { setup, userFor, type TestOrg } from "./helpers";
 
@@ -113,11 +114,51 @@ describe("identity lifecycle and scoped access", () => {
     expect(enrollment.recoveryCodes).toHaveLength(8);
     const confirmed = confirmTotpEnrollment(enrollmentUser, totpCode(enrollment.secret));
     expect(confirmed.ok).toBe(true);
+    expect(confirmed.recoveryCodes).toHaveLength(8);
     const row = one<{ totp_confirmed_at: string | null }>("SELECT totp_confirmed_at FROM users WHERE id=?", created.id)!;
     expect(row.totp_confirmed_at).toBeTruthy();
     const loginResult = await login(email, "Mfa-Start-2026!", "127.0.0.1", "test");
     expect(loginResult.mfaRequired).toBe(true);
     const verified = verifyMfaForSession("mfa-test-session", created.id, org.orgId, totpCode(enrollment.secret));
     expect(verified.ok).toBe(true);
+
+    // Recovery codes are single-use and accepted after hyphen/whitespace normalization.
+    const recoveryCode = confirmed.recoveryCodes[0];
+    expect(verifyMfaForSession("mfa-recovery-session-1", created.id, org.orgId, recoveryCode.toLowerCase()).ok).toBe(true);
+    expect(() => verifyMfaForSession("mfa-recovery-session-2", created.id, org.orgId, recoveryCode)).toThrow(/Invalid authenticator or recovery code/i);
+    expect(verifyMfaForSession("mfa-recovery-session-3", created.id, org.orgId, confirmed.recoveryCodes[1]).ok).toBe(true);
   }, 120_000);
+
+  it("hashes and consumes recovery codes individually", () => {
+    const codes = generateRecoveryCodes(3);
+    const stored = hashRecoveryCodes(codes);
+    expect(stored).toContain('"version":2');
+    const first = consumeRecoveryCode(codes[1], stored);
+    expect(first.matched).toBe(true);
+    expect(consumeRecoveryCode(codes[1], first.remaining).matched).toBe(false);
+    const second = consumeRecoveryCode(codes[0], first.remaining);
+    expect(second.matched).toBe(true);
+    expect(consumeRecoveryCode("0000-00000000", stored).matched).toBe(false);
+    // Legacy full-set hashes fail closed instead of matching an arbitrary single code.
+    expect(consumeRecoveryCode(codes[0], "legacy-hash").matched).toBe(false);
+  });
+
+  it("computes admin MFA enforcement and blocks unsatisfied admin sessions", () => {
+    expect(adminMfaEnforced("owner", true)).toBe(true);
+    expect(adminMfaEnforced("admin", true)).toBe(true);
+    expect(adminMfaEnforced("reviewer", true)).toBe(false);
+    expect(adminMfaEnforced("owner", false)).toBe(false);
+    expect(requiresMfaEnrollment({ role: "owner", mfaEnabled: false }, true)).toBe(true);
+    expect(requiresMfaEnrollment({ role: "owner", mfaEnabled: true }, true)).toBe(false);
+    expect(requiresMfaEnrollment({ role: "reviewer", mfaEnabled: false }, true)).toBe(false);
+    const owner = { ...userFor("admin@northwind.test"), mfaEnabled: false, mfaVerified: false };
+    const security = config.security as { mfaRequiredForAdmins: boolean };
+    const original = security.mfaRequiredForAdmins;
+    try {
+      security.mfaRequiredForAdmins = true;
+      expect(() => assertMfaSatisfied(owner)).toThrow(/MFA enrollment required/i);
+    } finally {
+      security.mfaRequiredForAdmins = original;
+    }
+  });
 });

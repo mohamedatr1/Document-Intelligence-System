@@ -4,7 +4,7 @@ import { all, one, run } from "../db/client";
 import { errors } from "../errors";
 import { isoPlusMs, newId, nowIso, randomToken, sha256Hex } from "../util";
 import { verifyPassword } from "./password";
-import { generateRecoveryCodes, generateTotpSecret, hashRecoveryCodes, otpauthUrl, recoveryCodeMatches, totpCode, verifyTotp } from "./totp";
+import { consumeRecoveryCode, generateRecoveryCodes, generateTotpSecret, hashRecoveryCodes, otpauthUrl, totpCode, verifyTotp } from "./totp";
 import { decryptBytes, encryptBytes } from "../security/encryption";
 
 export const SESSION_COOKIE = "__Host-di_session";
@@ -46,6 +46,17 @@ const ROLE_RANK: Record<Role, number> = { viewer: 1, reviewer: 2, admin: 3, owne
 
 export function roleAtLeast(role: Role, minimum: Role): boolean {
   return ROLE_RANK[role] >= ROLE_RANK[minimum];
+}
+
+export function adminMfaEnforced(role: Role, enforced: boolean = config.security.mfaRequiredForAdmins): boolean {
+  return enforced && (role === "owner" || role === "admin");
+}
+
+export function requiresMfaEnrollment(
+  user: Pick<AuthUser, "role" | "mfaEnabled">,
+  enforced: boolean = config.security.mfaRequiredForAdmins,
+): boolean {
+  return adminMfaEnforced(user.role, enforced) && !user.mfaEnabled;
 }
 
 export function createSession(userId: string, orgId: string, ip?: string, userAgent?: string, mfaVerified = true): { token: string; expiresAt: string } {
@@ -121,8 +132,7 @@ export async function login(email: string, password: string, ip?: string, userAg
     throw errors.unauthorized("Invalid email or password");
   }
   run("DELETE FROM login_attempts WHERE email = ? AND ip = ?", key.email, key.ip);
-  const mfaRequired = Boolean(row.totp_confirmed_at)
-    || (config.security.mfaRequiredForAdmins && (row.role === "owner" || row.role === "admin") && row.totp_confirmed_at !== null);
+  const mfaRequired = Boolean(row.totp_confirmed_at) || adminMfaEnforced(row.role);
   const session = createSession(row.id, row.org_id, ip, userAgent, !mfaRequired);
   return { ...session, mfaRequired, userId: row.id };
 }
@@ -178,18 +188,12 @@ export function verifyMfaForSession(sessionId: string, userId: string, orgId: st
     run("UPDATE sessions SET mfa_verified=1 WHERE id=?", sessionId);
     return { ok: true };
   }
-  // Recovery codes are single-use: confirm by hash, then rotate the stored set.
-  const normalized = code.replace(/-/g, "").toUpperCase();
-  if (/^[A-F0-9]{10}$/.test(normalized) && row.recovery_codes_hash) {
-    const candidateHash = hashRecoveryCodes([normalized]);
-    if (candidateHash === row.recovery_codes_hash) {
-      run("UPDATE sessions SET mfa_verified=1 WHERE id=?", sessionId);
-      return { ok: true };
-    }
-    // Full-set comparison is intentionally not done here; recovery codes are issued as a
-    // set and re-issued on enrollment confirmation. A single-code match requires the
-    // stored set, which we do not retain in clear text.
-    void recoveryCodeMatches;
+  // Recovery codes are single-use: confirm by per-code hash, then rotate the stored set.
+  const recovery = consumeRecoveryCode(code, row.recovery_codes_hash);
+  if (recovery.matched) {
+    run("UPDATE users SET recovery_codes_hash=? WHERE id=? AND org_id=?", recovery.remaining, userId, orgId);
+    run("UPDATE sessions SET mfa_verified=1 WHERE id=?", sessionId);
+    return { ok: true };
   }
   throw errors.validation("Invalid authenticator or recovery code");
 }
@@ -261,6 +265,7 @@ export async function requireUser(): Promise<AuthUser> {
 /** MFA gate for API routes: sessions that still need MFA may only verify MFA or change password. */
 export function assertMfaSatisfied(user: AuthUser, opts: { allowMfaPending?: boolean } = {}): AuthUser {
   if (opts.allowMfaPending) return user;
+  if (requiresMfaEnrollment(user)) throw errors.forbidden("MFA enrollment required");
   if (user.mfaEnabled && !user.mfaVerified) throw errors.forbidden("MFA verification required");
   return user;
 }

@@ -1,11 +1,11 @@
 import { redirect } from "next/navigation";
-import { getSessionUser, type AuthUser, roleAtLeast, type Role } from "./session";
+import { getSessionUser, requiresMfaEnrollment, type AuthUser, roleAtLeast, type Role } from "./session";
 
 export async function requirePageUser(redirectTo = "/login"): Promise<AuthUser> {
   const user = await getSessionUser();
   if (!user) redirect(redirectTo);
   if (user.mustChangePassword) redirect("/change-password");
-  if (user.mfaEnabled && !user.mfaVerified) redirect("/mfa");
+  if (requiresMfaEnrollment(user) || (user.mfaEnabled && !user.mfaVerified)) redirect("/mfa");
   return user;
 }
 
