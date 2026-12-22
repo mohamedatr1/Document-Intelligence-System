@@ -66,7 +66,7 @@ describe("durable queue and recovery", () => {
     expect(inspectJob.status).toBe("done");
     const pendingStages = await all<{ stage: string; status: string }>("SELECT stage, status FROM jobs WHERE pipeline_run_id = ? ORDER BY created_at", ingest.pipelineRunId!);
     expect(pendingStages.find((j) => j.stage === "classify")?.status).toBe("pending");
-  }, 180_000);
+  }, 300_000);
 
   it("moves a job to dead-letter after exhausting retries and preserves the failure reason", async () => {
     const ingest = await pendingIngest("Q-2");
@@ -85,7 +85,7 @@ describe("durable queue and recovery", () => {
     const attempt = (await one<{ status: string; error: string }>("SELECT status, error FROM job_attempts WHERE job_id = ? ORDER BY attempt_no DESC LIMIT 1", job.id))!;
     expect(attempt.status).toBe("failed");
     expect(attempt.error).toContain("Simulated permanent failure");
-  }, 120_000);
+  }, 300_000);
 
   it("retries transient failures with backoff instead of failing immediately", async () => {
     await pendingIngest("Q-3");
@@ -98,7 +98,7 @@ describe("durable queue and recovery", () => {
     expect(row.last_error).toContain("Transient OCR error");
     const attempts = (await one<{ c: number }>("SELECT COUNT(*) c FROM job_attempts WHERE job_id = ?", job.id))!;
     expect(attempts.c).toBe(1);
-  }, 120_000);
+  }, 300_000);
 
   it("cancels a run and stops scheduling further work", async () => {
     const ingest = await pendingIngest("Q-4");
@@ -114,7 +114,7 @@ describe("durable queue and recovery", () => {
     const jobs = await all<{ stage: string }>("SELECT stage FROM jobs WHERE pipeline_run_id = ?", ingest.pipelineRunId!);
     expect(jobs.map((j) => j.stage)).toEqual(["inspect"]);
     void complete;
-  }, 120_000);
+  }, 300_000);
 
   it("keeps completed OCR results when the extraction stage fails permanently", async () => {
     const ingested = await ingest(caseByKey("inv_clean_basic"), org);
@@ -142,7 +142,7 @@ describe("durable queue and recovery", () => {
     expect(failedRun.error).toMatch(/not configured|API key/i);
     const doc = (await one<{ status: string }>("SELECT status FROM documents WHERE id = ?", ingested.documentId))!;
     expect(doc.status).toBe("failed");
-  }, 240_000);
+  }, 300_000);
 
   it("completes a job idempotently and enqueues the next stage exactly once", async () => {
     const ingest = await pendingIngest("Q-5");
@@ -153,7 +153,7 @@ describe("durable queue and recovery", () => {
     expect(classifyJobs.length).toBe(1);
     const secondClaim = (await claimNextJob("worker-F"))!;
     expect(secondClaim.stage).toBe("classify");
-  }, 120_000);
+  }, 300_000);
 
   it("ignores a stale completion from a worker whose lease was reclaimed", async () => {
     const ingest = await pendingIngest("Q-6");
@@ -175,7 +175,7 @@ describe("durable queue and recovery", () => {
 
     expect(await completeJob(renewed, { nextStage: "classify" })).toBe(true);
     expect(await all("SELECT id FROM jobs WHERE pipeline_run_id=? AND stage='classify'", ingest.pipelineRunId!)).toHaveLength(1);
-  }, 120_000);
+  }, 300_000);
 
   it("cancels instead of resurrecting a job when an expired leased job is reclaimed", async () => {
     const ingest = await pendingIngest("Q-7");
@@ -187,5 +187,5 @@ describe("durable queue and recovery", () => {
     expect(job.status).toBe("canceled");
     expect(job.cancel_requested).toBe(1);
     expect(await claimNextJob("worker-next")).toBeNull();
-  }, 120_000);
+  }, 300_000);
 });

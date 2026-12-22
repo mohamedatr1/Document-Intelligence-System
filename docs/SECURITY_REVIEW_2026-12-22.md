@@ -25,7 +25,7 @@ Read-only review of the Vercel-native branch (`feat/vercel-native`, original rev
 - Regression tests added/updated in `tests/account.test.ts` and `tests/identity.test.ts`.
 - Production smoke re-run after fixed deployment: readiness 200, registration 201, unverified login 403, verified login + MFA gate, one-time skip 200, expiry redirect `/mfa`, second skip 403, workspace deletion 200 and org removed.
 - `npm audit --omit=dev`: high/critical = 0; residual 2 moderate advisories in `@vercel/queue`/`minimatch` (no non-breaking fix available; monitor upstream). `zod` was upgraded to `4.6.7` to clear a high-severity advisory.
-- Full `npm test` (99 tests, 12 files) was rerun after these changes; see session evidence/log `full-test-996e7cc.log`.
+- Full `npm test` (99 tests, 12 files) was rerun after these changes on a freshly reset `docintel_test` database; `docs/MONITORING.md` records the production load-smoke result.
 
 ## Residual / external items
 

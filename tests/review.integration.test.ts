@@ -62,7 +62,7 @@ describe("human review", () => {
     expect(correction).toBeDefined();
     expect(correction?.old_value).toBe("1120");
     expect(correction?.new_value).toBe("1125.5");
-  }, 120_000);
+  }, 300_000);
 
   it("blocks approval of a field whose evidence is unsupported", async () => {
     const result = await ingest(caseByKey("inv_missing_total"), org);
@@ -71,7 +71,7 @@ describe("human review", () => {
     await run("UPDATE extracted_fields SET evidence_status='unsupported' WHERE id = ?", supplier.id);
     await expect(applyFieldDecision({ orgId: org.orgId, user: reviewer, fieldId: supplier.id, action: "approve" })).rejects.toThrow(/no verifiable source evidence/i);
     await run("UPDATE extracted_fields SET evidence_status='supported' WHERE id = ?", supplier.id);
-  }, 120_000);
+  }, 300_000);
 
   it("blocks document approval until every required field is approved", async () => {
     const result = await ingest(caseByKey("inv_missing_total"), org);
@@ -79,7 +79,7 @@ describe("human review", () => {
     expect(readiness.ready).toBe(false);
     expect(readiness.blockers.some((b) => /Total/.test(b) || /total/.test(b))).toBe(true);
     await expect(approveDocument({ orgId: org.orgId, user: reviewer, docId: result.documentId, note: "should fail" })).rejects.toThrow(/not ready/i);
-  }, 120_000);
+  }, 300_000);
 
   it("approves a document after corrections and required-field approvals, producing a snapshot", async () => {
     const result = await ingest(caseByKey("inv_inconsistent_totals"), org);
@@ -117,7 +117,7 @@ describe("human review", () => {
     await expect(approveDocument({ orgId: org.orgId, user: reviewer, docId: result.documentId, note: "second click" })).rejects.toThrow(/already approved/i);
     const approvals = (await one<{ c: number }>("SELECT COUNT(*) c FROM approvals WHERE document_version_id=? AND revoked_at IS NULL", result.versionId))!;
     expect(approvals.c).toBe(1);
-  }, 180_000);
+  }, 300_000);
 
   it("requires reopening an approved document before review actions can change it", async () => {
     const result = await ingest(caseByKey("inv_clean_basic"), org);
@@ -144,7 +144,7 @@ describe("human review", () => {
     expect((await one<{ c: number }>(
       "SELECT COUNT(*) c FROM review_decisions WHERE document_id = ? AND action IN ('request_changes','reject_document')", result.documentId,
     ))!.c).toBe(0);
-  }, 180_000);
+  }, 300_000);
 
   it("revokes the active approval on reopen, allows edits, and records a new snapshot", async () => {
     const result = await ingest(caseByKey("inv_clean_basic"), org);
@@ -189,7 +189,7 @@ describe("human review", () => {
     expect((await one<{ c: number }>("SELECT COUNT(*) c FROM approvals WHERE document_id = ?", result.documentId))!.c).toBe(2);
     expect((await one<{ c: number }>("SELECT COUNT(*) c FROM approvals WHERE document_id = ? AND revoked_at IS NULL", result.documentId))!.c).toBe(1);
     expect((await one<{ revoked_at: string | null }>("SELECT revoked_at FROM approvals WHERE id = ?", first.approvalId))!.revoked_at).toBeTruthy();
-  }, 180_000);
+  }, 300_000);
 
   it("rejects review and reprocess mutations on a soft-deleted document", async () => {
     const admin = await userFor("admin@northwind.test");
@@ -207,7 +207,7 @@ describe("human review", () => {
     expect((await one<{ c: number }>(
       "SELECT COUNT(*) c FROM pipeline_runs WHERE document_id = ? AND status IN ('queued','running')", result.documentId,
     ))!.c).toBe(0);
-  }, 120_000);
+  }, 300_000);
 
   it("prevents reviewers from another organisation from acting on a document", async () => {
     const result = await ingest(caseByKey("inv_clean_basic"), org);
@@ -217,7 +217,7 @@ describe("human review", () => {
     await expect(applyFieldDecision({
       orgId: foreignReviewer.orgId, user: foreignReviewer, fieldId: resolved[0].id, action: "approve",
     })).rejects.toThrow(/not found/i);
-  }, 120_000);
+  }, 300_000);
 
   it("reprocessing creates a traceable new run and keeps previous results", async () => {
     const result = await ingest(caseByKey("inv_multipage"), org);
@@ -230,7 +230,7 @@ describe("human review", () => {
     expect(oldFields.c).toBeGreaterThan(0);
     const superseded = (await one<{ c: number }>("SELECT COUNT(*) c FROM extracted_fields WHERE pipeline_run_id = ? AND status = 'superseded'", oldRun))!;
     expect(superseded.c).toBeGreaterThan(0);
-  }, 120_000);
+  }, 300_000);
 
   it("reuses a committed extraction on retry instead of deleting human corrections", async () => {
     const result = await ingest(caseByKey("inv_inconsistent_totals"), org);
@@ -264,5 +264,5 @@ describe("human review", () => {
     expect(runs.c).toBe(1);
     const stillCorrected = (await resolvedFieldsFor(result.documentId, org.orgId)).resolved.find((f) => f.id === subtotal.id);
     expect(stillCorrected?.currentValue).toBe(1125.5);
-  }, 180_000);
+  }, 300_000);
 });

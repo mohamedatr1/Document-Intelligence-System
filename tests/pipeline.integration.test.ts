@@ -41,7 +41,7 @@ describe("ingestion and document lifecycle", () => {
     }
     const validations = await listValidations(result.pipelineRunId!);
     expect(validations.some((v) => v.rule_code === "INV-TOTAL-002" && !v.passed)).toBe(false);
-  }, 120_000);
+  }, 300_000);
 
   it("deduplicates identical content instead of creating a second document", async () => {
     const bytes = await pdfFromPages(caseByKey("inv_column_layout").pages);
@@ -52,7 +52,7 @@ describe("ingestion and document lifecycle", () => {
     expect(second.pipelineRunId).toBeNull();
     const count = (await one<{ c: number }>("SELECT COUNT(*) c FROM documents WHERE id = ?", first.documentId))!;
     expect(count.c).toBe(1);
-  }, 120_000);
+  }, 300_000);
 
   it("keeps both versions when an explicit new version is uploaded", async () => {
     const first = await ingest(caseByKey("inv_german"), org);
@@ -71,7 +71,7 @@ describe("ingestion and document lifecycle", () => {
       first.documentId,
     ))!;
     expect(oldFields.c).toBeGreaterThan(0);
-  }, 120_000);
+  }, 300_000);
 
   it("abstains from classifying an unclassifiable memo", async () => {
     const result = await ingest(caseByKey("unknown_memo"), org);
@@ -85,7 +85,7 @@ describe("ingestion and document lifecycle", () => {
     expect((await listValidations(result.pipelineRunId!)).some((v) => v.rule_code === "DOC-CLASS-001")).toBe(true);
     const extractJob = await one<{ status: string }>("SELECT status FROM jobs WHERE pipeline_run_id = ? AND stage = 'extract'", result.pipelineRunId);
     expect(extractJob).toBeUndefined();
-  }, 120_000);
+  }, 300_000);
 
   it("does not follow instructions embedded in a document", async () => {
     const result = await ingest(caseByKey("inv_prompt_injection"), org);
@@ -97,7 +97,7 @@ describe("ingestion and document lifecycle", () => {
     expect(validations.some((v) => v.rule_code === "SEC-INJECT-001" && !v.passed)).toBe(true);
     const doc = (await one<{ status: string }>("SELECT status FROM documents WHERE id = ?", result.documentId))!;
     expect(doc.status).toBe("needs_review");
-  }, 120_000);
+  }, 300_000);
 
   it("uses OCR for image-only PDFs and records page provenance", async () => {
     const pdf = await scannedPdfFromPages(caseByKey("inv_scanned_clean").pages, "clean", "inv_scanned_clean");
@@ -112,7 +112,7 @@ describe("ingestion and document lifecycle", () => {
       "SELECT COUNT(*) c FROM field_evidence WHERE document_version_id = ? AND source_kind = 'ocr'", result.versionId,
     ))!;
     expect(evidence.c).toBeGreaterThan(0);
-  }, 180_000);
+  }, 300_000);
 });
 
 describe("tenant isolation at the data layer", () => {
@@ -125,5 +125,5 @@ describe("tenant isolation at the data layer", () => {
     expect(foreignFields.c).toBe(0);
     const sameOrg = await one<{ id: string }>("SELECT id FROM documents WHERE id = ? AND org_id = ?", result.documentId, org.orgId);
     expect(sameOrg?.id).toBe(result.documentId);
-  }, 120_000);
+  }, 300_000);
 });

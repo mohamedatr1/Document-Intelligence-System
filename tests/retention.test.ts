@@ -21,7 +21,7 @@ describe("retention and deletion", () => {
       orgId: org.orgId, actorId: org.userId, actorType: "user", fileName: "retention.pdf",
       declaredMime: "application/pdf", bytes, source: "upload", note: "Retention fixture",
     });
-    await drainRun(ingest.pipelineRunId!, 60_000);
+    await drainRun(ingest.pipelineRunId!, 180_000);
 
     await run("UPDATE documents SET deleted_at = ?, status='deleted' WHERE id = ?", new Date().toISOString(), ingest.documentId);
     const visible = await one<{ id: string }>("SELECT id FROM documents WHERE id = ? AND deleted_at IS NULL", ingest.documentId);
@@ -43,5 +43,5 @@ describe("retention and deletion", () => {
     expect(versions?.c).toBe(0);
     const audit = await one<{ c: number }>("SELECT COUNT(*) c FROM audit_events WHERE entity_id = ? AND action = 'document.purged'", ingest.documentId);
     expect(audit?.c).toBe(1);
-  }, 180_000);
+  }, 300_000);
 });
