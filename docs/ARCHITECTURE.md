@@ -132,7 +132,7 @@ For each field the system stores page, snippet, bbox, source kind (`pdf_text`/`o
 - Original extraction values are immutable. Corrections are separate `review_decisions` rows (`old_value` → `new_value` + reason). The UI shows both.
 - Approving a field requires a value, no structural invalidity, and supported evidence (or a human correction). Weak evidence requires an acknowledgement note.
 - Document approval requires every required field approved, no rejected required field, no unsupported evidence, and zero open error rules. A snapshot (fields, evidence references, validation summary, reviewer, run, version) is hashed and stored.
-- Reopening revokes the approval and returns the document to review.
+- Reopening revokes the approval and returns the document to review. Approved documents reject field decisions and `request_changes`/`reject` actions until explicitly reopened; soft-deleted documents reject review and reprocess mutations.
 
 ## 8. API surface
 
