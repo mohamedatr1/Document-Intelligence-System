@@ -14,6 +14,9 @@ This application runs as a Vercel-native deployment:
   client uploads via `/api/blob/upload` and then metadata ingestion at `POST /api/documents`.
 - **Maintenance**: Vercel Cron calls `GET /api/maintenance/cron` daily at 03:00 UTC with
   `Authorization: Bearer $CRON_SECRET` to reclaim expired leases and apply retention.
+- **Self-service accounts**: `/register` creates an isolated workspace/organisation with the
+  registrant as owner. `/forgot-password` emails a 30-minute one-time reset link through Resend
+  SMTP (`smtp.resend.com:465`, user `resend`, password `RESEND_API_KEY`).
 - **OCR**: Tesseract.js runs in the function with bundled `assets/tessdata/eng.traineddata`.
 
 ## Required configuration
@@ -34,6 +37,8 @@ Set these in the Vercel project (Production, Preview and Development as appropri
 | `DOC_INTEL_ENCRYPTION_KEY` | 32-byte hex key for at-rest blob encryption |
 | `DOC_INTEL_APPROVAL_SIGNING_KEY` | HMAC key for approval snapshots |
 | `CRON_SECRET` | Shared secret sent by Vercel Cron |
+| `RESEND_API_KEY` | Resend API key used as the SMTP password for password-reset email |
+| `EMAIL_FROM` | Verified sender, e.g. `Document Intelligence <no-reply@mbattari.com>` |
 
 `vercel.json` declares the queue trigger (`experimentalTriggers` topic `docintel-pipeline`),
 function durations and the daily cron. `next.config.ts` traces the PDF.js worker,

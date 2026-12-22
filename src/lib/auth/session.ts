@@ -1,11 +1,12 @@
 import { cookies } from "next/headers";
 import { config } from "../config";
-import { all, one, run } from "../db/client";
+import { all, one, run, withTransaction } from "../db/client";
 import { errors } from "../errors";
 import { isoPlusMs, newId, nowIso, randomToken, sha256Hex } from "../util";
 import { verifyPassword } from "./password";
 import { consumeRecoveryCode, generateRecoveryCodes, generateTotpSecret, hashRecoveryCodes, otpauthUrl, totpCode, verifyTotp } from "./totp";
 import { decryptBytes, encryptBytes } from "../security/encryption";
+import { recordAudit } from "../observability/audit";
 
 export const SESSION_COOKIE = "__Host-di_session";
 
@@ -23,6 +24,7 @@ export type AuthUser = {
   mustChangePassword: boolean;
   mfaVerified: boolean;
   mfaEnabled: boolean;
+  mfaEnrollmentSkipped: boolean;
 };
 
 type SessionRow = {
@@ -37,6 +39,7 @@ type SessionRow = {
   expires_at: string;
   last_seen_at: string;
   mfa_verified: number;
+  mfa_enrollment_skipped: number;
   totp_confirmed_at: string | null;
   is_active: number;
   must_change_password: number;
@@ -53,10 +56,10 @@ export function adminMfaEnforced(role: Role, enforced: boolean = config.security
 }
 
 export function requiresMfaEnrollment(
-  user: Pick<AuthUser, "role" | "mfaEnabled">,
+  user: Pick<AuthUser, "role" | "mfaEnabled"> & { mfaEnrollmentSkipped?: boolean },
   enforced: boolean = config.security.mfaRequiredForAdmins,
 ): boolean {
-  return adminMfaEnforced(user.role, enforced) && !user.mfaEnabled;
+  return adminMfaEnforced(user.role, enforced) && !user.mfaEnabled && !user.mfaEnrollmentSkipped;
 }
 
 export async function createSession(userId: string, orgId: string, ip?: string, userAgent?: string, mfaVerified = true): Promise<{ token: string; expiresAt: string }> {
@@ -177,6 +180,31 @@ export async function confirmTotpEnrollment(user: AuthUser, code: string): Promi
   return { ok: true, recoveryCodes: codes };
 }
 
+export async function skipMfaEnrollment(user: AuthUser, enforced: boolean = config.security.mfaRequiredForAdmins): Promise<{ ok: true }> {
+  if (user.mustChangePassword) throw errors.validation("Change your temporary password before continuing");
+  if (user.mfaEnabled) throw errors.forbidden("Two-step verification is already enabled for this account");
+  if (user.mfaEnrollmentSkipped) return { ok: true };
+  if (!requiresMfaEnrollment(user, enforced)) {
+    throw errors.validation("Two-step verification setup is not required for this account");
+  }
+  await withTransaction(async () => {
+    await run("UPDATE sessions SET mfa_enrollment_skipped = 1, mfa_verified = 1 WHERE id = ? AND user_id = ?", user.sessionId, user.id);
+    await run(
+      "UPDATE users SET totp_secret_encrypted = NULL, recovery_codes_hash = NULL WHERE id = ? AND org_id = ? AND totp_confirmed_at IS NULL",
+      user.id, user.orgId,
+    );
+  });
+  await recordAudit({
+    orgId: user.orgId,
+    actor: { type: "user", id: user.id },
+    action: "auth.mfa_enrollment_skipped",
+    entityType: "session",
+    entityId: user.sessionId,
+    metadata: { role: user.role, scope: "current-session" },
+  });
+  return { ok: true };
+}
+
 export async function verifyMfaForSession(sessionId: string, userId: string, orgId: string, code: string): Promise<{ ok: true }> {
   const row = await one<{ totp_secret_encrypted: string | null; recovery_codes_hash: string | null; totp_confirmed_at: string | null }>(
     "SELECT totp_secret_encrypted, recovery_codes_hash, totp_confirmed_at FROM users WHERE id=? AND org_id=?",
@@ -221,7 +249,7 @@ export async function getSessionUser(): Promise<AuthUser | null> {
   if (!token) return null;
   const tokenHash = sha256Hex(token);
   const row = await one<SessionRow>(
-    `SELECT s.id AS session_id, s.user_id, s.org_id, s.expires_at, s.last_seen_at, s.mfa_verified,
+    `SELECT s.id AS session_id, s.user_id, s.org_id, s.expires_at, s.last_seen_at, s.mfa_verified, s.mfa_enrollment_skipped,
             u.email, u.name, u.role, u.is_active, u.must_change_password, u.totp_confirmed_at,
             o.name AS org_name, o.slug AS org_slug
      FROM sessions s
@@ -253,6 +281,7 @@ export async function getSessionUser(): Promise<AuthUser | null> {
     mustChangePassword: row.must_change_password === 1,
     mfaVerified: row.mfa_verified === 1,
     mfaEnabled: Boolean(row.totp_confirmed_at),
+    mfaEnrollmentSkipped: row.mfa_enrollment_skipped === 1,
   };
 }
 

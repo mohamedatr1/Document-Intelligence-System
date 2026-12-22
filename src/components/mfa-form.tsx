@@ -47,6 +47,29 @@ export function MfaForm({ mode }: { mode: "verify" | "setup" }) {
     setRecoveryCodes(data.recoveryCodes ?? []);
   }
 
+  async function skip() {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/auth/mfa/skip", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+        setError(data?.error?.message ?? "Could not skip two-step verification");
+        return;
+      }
+      router.push("/");
+      router.refresh();
+    } catch {
+      setError("Network error while skipping MFA setup. Please retry.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     const action = secret ? "confirm" : "verify";
@@ -110,6 +133,16 @@ export function MfaForm({ mode }: { mode: "verify" | "setup" }) {
       <button className="btn btn-primary w-full" type="submit" disabled={busy || (mode === "setup" && !secret)}>
         {busy ? "Verifying…" : secret ? "Confirm authenticator" : "Verify and continue"}
       </button>
+      {mode === "setup" ? (
+        <div className="space-y-2 border-t border-ink-200 pt-4">
+          <button className="btn w-full" type="button" onClick={skip} disabled={busy}>
+            Skip for now
+          </button>
+          <p className="text-center text-[0.72rem] text-ink-400">
+            You can enable two-step verification later in Settings. You will be asked again on your next sign-in.
+          </p>
+        </div>
+      ) : null}
         </>
       )}
     </form>

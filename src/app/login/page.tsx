@@ -1,8 +1,13 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getSessionUser, requiresMfaEnrollment } from "@/lib/auth/session";
 import { LoginForm } from "@/components/login-form";
 
-export default async function LoginPage() {
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ registered?: string; reset?: string }>;
+}) {
   const user = await getSessionUser();
   if (user) redirect(
     user.mustChangePassword
@@ -11,6 +16,7 @@ export default async function LoginPage() {
         ? "/mfa"
         : "/",
   );
+  const params = (await searchParams) ?? {};
 
   return (
     <div className="flex min-h-dvh items-center justify-center px-4 py-10">
@@ -25,8 +31,22 @@ export default async function LoginPage() {
 
         <div className="card p-6">
           <h2 className="section-title mb-1">Sign in</h2>
-          <p className="mb-5 text-[0.8rem] text-ink-500">Use your organisation account to review documents.</p>
+          <p className="mb-5 text-[0.8rem] text-ink-500">Sign in to your workspace, or create a new profile.</p>
+          {params.registered === "1" ? (
+            <p role="status" className="mb-4 rounded-md border border-[#b7dfc4] bg-[#eef9f1] px-3 py-2 text-[0.8rem] text-[#1f5f3a]">
+              Profile created. Sign in with your new credentials.
+            </p>
+          ) : null}
+          {params.reset === "1" ? (
+            <p role="status" className="mb-4 rounded-md border border-[#b7dfc4] bg-[#eef9f1] px-3 py-2 text-[0.8rem] text-[#1f5f3a]">
+              Password updated. Sign in with your new password.
+            </p>
+          ) : null}
           <LoginForm />
+          <div className="mt-4 flex items-center justify-between gap-3 text-[0.78rem]">
+            <Link className="text-accent hover:underline" href="/register">Create a profile</Link>
+            <Link className="text-accent hover:underline" href="/forgot-password">Forgot password?</Link>
+          </div>
         </div>
 
         {process.env.NODE_ENV !== "production" ? (

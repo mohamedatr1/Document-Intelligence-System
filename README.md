@@ -15,6 +15,7 @@ Built as a Vercel-native Next.js application with Neon Postgres, private Vercel 
 - **Extract** with a deterministic rule engine (offline default, used by tests and production) or an optional OpenAI-compatible adapter (disabled in production). Output is constrained by strict Zod schemas.
 - **Trace** every field to a page, a verified quote and a bounding box. A quote that cannot be found is reported as unsupported, never as verified.
 - **Validate** with rules independent of extraction: required fields, totals reconciliation, line math, date order, duplicates, evidence support, OCR quality and prompt-injection indicators.
+- **Register** self-service client profiles, each in an isolated workspace, with emailed password reset links through Resend SMTP. Admins can defer two-step enrollment for the current session with “Skip for now”; future sign-ins still prompt until enrollment.
 - **Review** in a purpose-built workspace: page viewer with evidence highlights, field-level approve/correct/reject, ordered review workflow, document approval gate and immutable approval snapshots.
 - **Operate** through a durable lease-based queue with retries, backoff, dead-letter handling, crash recovery, cancellation and reprocessing.
 - **Measure** extraction quality with a reproducible synthetic benchmark (17 cases) executed through the real pipeline.
@@ -93,7 +94,7 @@ neutralisation, generic 500 errors with a correlation id, and an unauthenticated
 
 ```bash
 npm run typecheck
-npm run test            # 92 tests, 11 files
+npm run test            # 96 tests, 12 files
 npm run test:e2e        # 3 browser tests (builds first)
 npm run bench:run       # prints measured metrics, writes benchmark/runs/<id>.json
 npm run release:check
@@ -138,10 +139,13 @@ Current results (actual executed runs, synthetic dataset, offline provider): fie
   key separately — losing it makes encrypted blobs unrecoverable.
 - Approvals are HMAC-signed when `DOC_INTEL_APPROVAL_SIGNING_KEY` is set (in addition to the
   snapshot hash); an external trust anchor / PKI remains out of scope.
-- No SSO/SCIM or email delivery. TOTP MFA with recovery codes is built in (`/settings/mfa`) and
-  enforced for admins in production (`DOC_INTEL_REQUIRE_MFA_FOR_ADMINS=true`). Legacy local
-  backup/verify scripts (`npm run backup`) remain SQLite-era utilities and are not part of the
-  Vercel backup path; use Neon backups/PITR and Vercel Blob durability, and test restores.
+- No SSO/SCIM. TOTP MFA with recovery codes is built in (`/settings/mfa`) and enforced for admins
+  in production (`DOC_INTEL_REQUIRE_MFA_FOR_ADMINS=true`); the setup screen offers a
+  session-scoped “Skip for now” option, and the prompt returns on the next sign-in until
+  enrollment. Password-reset email is sent through Resend SMTP (`RESEND_API_KEY`, `EMAIL_FROM`).
+  Legacy local backup/verify scripts (`npm run backup`) remain SQLite-era utilities and are not
+  part of the Vercel backup path; use Neon backups/PITR and Vercel Blob durability, and test
+  restores.
 
 ## Licence and synthetic data
 

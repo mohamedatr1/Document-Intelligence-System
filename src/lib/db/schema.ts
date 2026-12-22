@@ -485,5 +485,25 @@ CREATE INDEX idx_audit_anchors_seq ON audit_anchors(org_id, seq);
 ALTER TABLE evaluation_runs ADD COLUMN report_json TEXT;
 `,
   },
+  {
+    version: 6,
+    name: "account-registration-password-reset-mfa-skip",
+    sql: /* sql */ `
+CREATE UNIQUE INDEX idx_users_email_lower_unique ON users (lower(email));
+ALTER TABLE sessions ADD COLUMN mfa_enrollment_skipped INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE password_reset_tokens (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL,
+  requested_ip TEXT
+);
+CREATE INDEX idx_password_reset_user ON password_reset_tokens(user_id);
+CREATE INDEX idx_password_reset_expires ON password_reset_tokens(expires_at);
+`,
+  },
 ];
 

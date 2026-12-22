@@ -13,7 +13,7 @@ function requireAdmin(user: AuthUser): void {
   if (!roleAtLeast(user.role, "admin")) throw errors.forbidden("Admin role required");
 }
 
-function normalizeEmail(email: string): string {
+export function normalizeEmail(email: string): string {
   const normalized = email.trim().toLowerCase();
   if (!normalized || normalized.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
     throw errors.validation("A valid email address is required");
@@ -21,7 +21,7 @@ function normalizeEmail(email: string): string {
   return normalized;
 }
 
-function validateName(name: string): string {
+export function validateName(name: string): string {
   const trimmed = name.trim();
   if (trimmed.length < 2 || trimmed.length > 120) throw errors.validation("Name must be between 2 and 120 characters");
   return trimmed;
@@ -36,7 +36,7 @@ function generateTemporaryPassword(): string {
   return `${randomBytes(9).toString("base64url")}A1!`;
 }
 
-async function validateNewPassword(password: string): Promise<string> {
+export async function validateNewPassword(password: string): Promise<string> {
   if (password.length < MIN_PASSWORD_LENGTH) {
     throw errors.validation(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
   }
@@ -71,8 +71,8 @@ export async function createUser(
   const password = input.password ?? generateTemporaryPassword();
   const passwordHash = await validateNewPassword(password);
 
-  const existing = await one<{ id: string }>("SELECT id FROM users WHERE org_id = ? AND lower(email) = lower(?)", actor.orgId, email);
-  if (existing) throw errors.conflict("A user with this email already exists in this organisation");
+  const existing = await one<{ id: string }>("SELECT id FROM users WHERE lower(email) = lower(?)", email);
+  if (existing) throw errors.conflict("A user with this email already exists");
 
   const id = newId("usr");
   const now = nowIso();
