@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Pool, types } from "@neondatabase/serverless";
+import "../config";
 import { MIGRATIONS } from "./schema";
 
 type Queryable = { query: (text: string, values?: unknown[]) => Promise<{ rows: unknown[]; rowCount: number | null }> };

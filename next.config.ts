@@ -8,7 +8,11 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   productionBrowserSourceMaps: false,
   outputFileTracingIncludes: {
-    "/*": ["./assets/tessdata/**/*"],
+    "/*": [
+      "./assets/tessdata/**/*",
+      "./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
+      "./node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs",
+    ],
   },
   async headers() {
     const isProduction = process.env.NODE_ENV === "production";
