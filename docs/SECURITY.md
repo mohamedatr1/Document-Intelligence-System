@@ -33,7 +33,7 @@ Boundaries: browser ↔ Next.js; Next.js ↔ SQLite/filesystem; worker ↔ provi
 | 4 | Cross-tenant access | Guessing IDs/URLs, API calls | Every query includes `org_id`; file and page routes re-resolve document → version → blob with the session org; API keys are bound to one org; role checks on mutations | Integration test "tenant isolation"; E2E logs in as Contoso and receives 404 for a Northwind document |
 | 5 | Unauthorised download | Direct storage URL | Blobs are not served statically; no public URLs; content is read only through `/api/documents/:id/file` and page routes after auth; `Cache-Control: private, no-store` | Route implementations |
 | 6 | Prompt injection in documents | Instructions targeting the extractor | Document text delimited as untrusted; system prompt forbids following content instructions; model has no tools; strict JSON schema; unknown paths dropped; every quote verified against our text layer; injection indicators raise warnings/audit; human approval remains mandatory | `tests/validation.test.ts`, `tests/pipeline.integration.test.ts` (injected total remains 1785, not 1.00), benchmark case `inv_prompt_injection` |
-| 7 | Fabricated evidence | Model invents pages/quotes | Page numbers are derived from our text layer, never accepted from the provider; quotes not found are `unsupported`, with no bbox and a blocking validation error; approval is refused for unsupported evidence | `tests/validation.test.ts` "invented quote", `associateEvidence` |
+| 7 | Fabricated evidence | Model invents pages/quotes | Page numbers are derived from our text layer, never accepted from the provider; quotes not found are `unsupported`, with no bbox and a blocking validation error; numbers must match as a complete token (sign, decimal scale and grouping), so prefixes or sign flips are `weak`, not `supported`; approval is refused for unsupported evidence | `tests/validation.test.ts` "invented quote", "numeric token", "sign-flipped", `associateEvidence` |
 | 8 | Unsafe output interpretation | Treating JSON as trusted | Zod strict validation; raw vs normalised values separated; no silent coercion; schema failures recorded; no arbitrary actions from output | `tests/schemas.test.ts` |
 | 9 | Credential attacks | Password brute force, session theft | scrypt with per-user salts; generic login error; rate limiting; opaque 32-byte session tokens stored as SHA-256; HttpOnly, SameSite=Lax cookies; server-side expiry; cookie `Secure` when configured | `src/lib/auth/*` |
 | 10 | API key leakage/abuse | Stolen bearer token | Keys shown once, stored as SHA-256, prefixed for identification, revocable, last-used timestamp; per-key rate limit; org-scoped | Settings UI, `api_keys` table |
@@ -51,6 +51,7 @@ Boundaries: browser ↔ Next.js; Next.js ↔ SQLite/filesystem; worker ↔ provi
 - MIME mismatch: rejected.
 - Oversized and corrupt PDFs: rejected.
 - Invented evidence quote: marked unsupported with no coordinates.
+- Numeric evidence prefix/sign mismatch (for example `100` quoted from `100.50` or `-100.00`): marked weak, not supported.
 - Unsupported-evidence field: approval API refuses.
 - Cross-organisation document access: 404 at page, file and image routes.
 - Worker crash during a stage: lease reclaimed and job retried.
