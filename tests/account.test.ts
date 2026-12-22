@@ -2,9 +2,9 @@ import net from "node:net";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { registerClientProfile, requestPasswordReset } from "@/lib/auth/account";
-import { login, requiresMfaEnrollment, skipMfaEnrollment } from "@/lib/auth/session";
+import { beginTotpEnrollment, login, requiresMfaEnrollment, skipMfaEnrollment } from "@/lib/auth/session";
 import { deleteOwnAccount, deleteWorkspace } from "@/lib/auth/offboarding";
-import { createUser } from "@/lib/auth/user-admin";
+import { createUser, resetUserPassword, setUserActive, setUserRole } from "@/lib/auth/user-admin";
 import { assertIngestQuota, assertMemberQuota, getOrgUsage } from "@/lib/org-quotas";
 import { all, one, run } from "@/lib/db/client";
 import { newId } from "@/lib/util";
@@ -132,7 +132,7 @@ describe("client profile and password lifecycle", () => {
     }
   });
 
-  it("allows MFA enrollment to be skipped for the current admin session only", async () => {
+  it("allows a one-time time-limited MFA enrollment skip for admins", async () => {
     const id = suffix();
     const email = `mfa-${id}@example.invalid`;
     const created = await registerClientProfile({
@@ -166,6 +166,7 @@ describe("client profile and password lifecycle", () => {
       expect(requiresMfaEnrollment({ ...authUser, mfaEnrollmentSkipped: true, mfaSkipActive: false }, true)).toBe(true);
       await expect(skipMfaEnrollment({ ...authUser, mfaEnabled: true, mfaEnrollmentSkipped: false }, { enforced: true, allowSkip: true })).rejects.toMatchObject({ status: 403 });
       await expect(skipMfaEnrollment({ ...authUser, role: "reviewer", mfaEnrollmentSkipped: false }, { enforced: true, allowSkip: true })).rejects.toMatchObject({ status: 422 });
+      await expect(skipMfaEnrollment({ ...authUser, mfaEnrollmentSkipped: false, mfaSkipActive: false }, { enforced: true, allowSkip: true })).rejects.toMatchObject({ status: 403 });
       expect(loggedIn.userId).toBe(created.userId);
     } finally {
       await deleteOrg(created.orgId);
@@ -331,6 +332,32 @@ describe("client profile and password lifecycle", () => {
       await deleteWorkspace(ownerAuth, { password: PASSWORD, confirmSlug: created.orgSlug });
       expect(await one<{ id: string }>("SELECT id FROM orgs WHERE id = ?", created.orgId)).toBeUndefined();
       expect(await all<{ id: string }>("SELECT id FROM users WHERE org_id = ?", created.orgId)).toHaveLength(0);
+    } finally {
+      await deleteOrg(created.orgId);
+    }
+  });
+
+  it("blocks admin-to-owner escalation and pending-MFA enrollment takeover", async () => {
+    const id = suffix();
+    const ownerEmail = `sec-owner-${id}@example.invalid`;
+    const adminEmail = `sec-admin-${id}@example.invalid`;
+    const created = await registerClientProfile({
+      name: "Security Owner",
+      email: ownerEmail,
+      password: PASSWORD,
+      orgName: `Security Workspace ${id}`,
+    });
+    try {
+      await run("UPDATE users SET email_verified_at = ? WHERE id = ?", new Date().toISOString(), created.userId);
+      const ownerAuth = await userFor(ownerEmail);
+      const createdAdmin = await createUser(ownerAuth, { email: adminEmail, name: "Security Admin", role: "admin", password: PASSWORD });
+      const adminAuth = await userFor(adminEmail);
+      await expect(setUserRole(adminAuth, adminAuth.id, "owner")).rejects.toMatchObject({ status: 403 });
+      await expect(createUser(adminAuth, { email: `sec-extra-${id}@example.invalid`, name: "Extra Owner", role: "owner", password: PASSWORD })).rejects.toMatchObject({ status: 403 });
+      await expect(setUserActive(adminAuth, ownerAuth.id, false)).rejects.toMatchObject({ status: 403 });
+      await expect(resetUserPassword(adminAuth, ownerAuth.id, "New-Owner-Pass-2026!")).rejects.toMatchObject({ status: 403 });
+      const pending = { ...adminAuth, sessionId: "pending", mustChangePassword: false, mfaVerified: false, mfaEnabled: true, mfaEnrollmentSkipped: false, mfaSkipActive: false };
+      await expect(beginTotpEnrollment(pending)).rejects.toMatchObject({ status: 403 });
     } finally {
       await deleteOrg(created.orgId);
     }

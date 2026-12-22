@@ -1,5 +1,5 @@
 import { config } from "./config";
-import { one } from "./db/client";
+import { one, run } from "./db/client";
 import { AppError, errors } from "./errors";
 import { safeJsonParse } from "./util";
 
@@ -61,6 +61,11 @@ export async function getOrgUsage(orgId: string): Promise<OrgUsage> {
     storageBytes: Number(storage?.bytes ?? 0),
     members: Number(members?.c ?? 0),
   };
+}
+
+export async function lockOrgQuota(orgId: string): Promise<void> {
+  // Serialises quota check + write per organisation inside the current transaction.
+  await run("SELECT pg_advisory_xact_lock(hashtext(?))", orgId);
 }
 
 export async function assertIngestQuota(orgId: string, additionalBytes: number, isNewDocument: boolean): Promise<void> {

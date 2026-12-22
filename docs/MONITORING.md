@@ -62,3 +62,7 @@ This verifies latency and error rate on public pages and health checks. It is a 
 not a full capacity/cost test; for true scale testing, use a test workspace and benchmark document
 uploads in an isolated environment, watching queue depth, function duration and database
 connections.
+
+**Baseline measured on 22 December 2026** against `https://documents.mbattari.com`
+(50 requests, concurrency 10, 5 public paths): 50/50 HTTP 200, p50 200 ms, p95 527 ms,
+max 730 ms, 33.89 req/s on a Vercel Hobby deployment.

@@ -91,27 +91,21 @@ async function recordLoginFailure(email: string, ip?: string | null): Promise<vo
   const key = loginKey(email, ip);
   const now = new Date();
   const nowIsoValue = now.toISOString();
-  const existing = await one<{ failed_count: number; window_started_at: string }>(
-    "SELECT failed_count, window_started_at FROM login_attempts WHERE email = ? AND ip = ?",
-    key.email, key.ip,
-  );
-  const windowExpired = !existing || now.getTime() - new Date(existing.window_started_at).getTime() >= LOGIN_WINDOW_MS;
-  if (windowExpired) {
-    await run(
-      `INSERT INTO login_attempts (email, ip, failed_count, window_started_at, locked_until, updated_at)
-       VALUES (?,?,1,?,NULL,?)
-       ON CONFLICT(email, ip) DO UPDATE SET failed_count=1, window_started_at=excluded.window_started_at, locked_until=NULL, updated_at=excluded.updated_at`,
-      key.email, key.ip, nowIsoValue, nowIsoValue,
-    );
-    return;
-  }
-  const failedCount = existing.failed_count + 1;
-  const lockedUntil = failedCount >= LOGIN_MAX_FAILURES
-    ? new Date(now.getTime() + LOGIN_WINDOW_MS).toISOString()
-    : null;
+  const windowStart = new Date(Math.floor(now.getTime() / LOGIN_WINDOW_MS) * LOGIN_WINDOW_MS).toISOString();
+  const lockedUntil = new Date(now.getTime() + LOGIN_WINDOW_MS).toISOString();
   await run(
-    "UPDATE login_attempts SET failed_count=?, locked_until=COALESCE(?, locked_until), updated_at=? WHERE email=? AND ip=?",
-    failedCount, lockedUntil, nowIsoValue, key.email, key.ip,
+    `INSERT INTO login_attempts (email, ip, failed_count, window_started_at, locked_until, updated_at)
+     VALUES (?,?,1,?,NULL,?)
+     ON CONFLICT(email, ip) DO UPDATE SET
+       locked_until = CASE
+         WHEN login_attempts.window_started_at <> EXCLUDED.window_started_at THEN NULL
+         WHEN login_attempts.failed_count + 1 >= ? THEN ?
+         ELSE login_attempts.locked_until
+       END,
+       failed_count = CASE WHEN login_attempts.window_started_at = EXCLUDED.window_started_at THEN login_attempts.failed_count + 1 ELSE 1 END,
+       window_started_at = EXCLUDED.window_started_at,
+       updated_at = EXCLUDED.updated_at`,
+    key.email, key.ip, windowStart, nowIsoValue, LOGIN_MAX_FAILURES, lockedUntil,
   );
 }
 
@@ -158,6 +152,9 @@ function decodeTotpSecret(stored: string | null): string | null {
 }
 
 export async function beginTotpEnrollment(user: AuthUser): Promise<{ secret: string; otpauthUrl: string; recoveryCodes: string[] }> {
+  if (user.mfaEnabled && !user.mfaVerified) {
+    throw errors.forbidden("Verify two-step verification before changing enrollment");
+  }
   const secret = generateTotpSecret();
   const codes = generateRecoveryCodes(8);
   const storedSecret = config.security.encryptionKey
@@ -171,6 +168,9 @@ export async function beginTotpEnrollment(user: AuthUser): Promise<{ secret: str
 }
 
 export async function confirmTotpEnrollment(user: AuthUser, code: string): Promise<{ ok: true; recoveryCodes: string[] }> {
+  if (user.mfaEnabled && !user.mfaVerified) {
+    throw errors.forbidden("Verify two-step verification before changing enrollment");
+  }
   const row = await one<{ totp_secret_encrypted: string | null; recovery_codes_hash: string | null }>(
     "SELECT totp_secret_encrypted, recovery_codes_hash FROM users WHERE id=? AND org_id=?",
     user.id, user.orgId,
@@ -196,12 +196,18 @@ export async function skipMfaEnrollment(
   if (user.mustChangePassword) throw errors.validation("Change your temporary password before continuing");
   if (!allowSkip) throw errors.forbidden("Skipping two-step verification is disabled");
   if (user.mfaEnabled) throw errors.forbidden("Two-step verification is already enabled for this account");
-  if (user.mfaEnrollmentSkipped && user.mfaSkipActive) {
-    const existing = await one<{ mfa_skip_expires_at: string | null }>("SELECT mfa_skip_expires_at FROM users WHERE id = ? AND org_id = ?", user.id, user.orgId);
-    return { ok: true, expiresAt: existing?.mfa_skip_expires_at ?? nowIso() };
-  }
   if (!adminMfaEnforced(user.role, enforced)) {
     throw errors.validation("Two-step verification setup is not required for this account");
+  }
+  const existing = await one<{ mfa_skip_expires_at: string | null }>(
+    "SELECT mfa_skip_expires_at FROM users WHERE id = ? AND org_id = ?",
+    user.id, user.orgId,
+  );
+  if (existing?.mfa_skip_expires_at) {
+    if (user.mfaEnrollmentSkipped && user.mfaSkipActive) {
+      return { ok: true, expiresAt: existing.mfa_skip_expires_at };
+    }
+    throw errors.forbidden("The MFA setup deferral has already been used. Enroll an authenticator to continue.");
   }
   const expiresAt = isoPlusMs(skipHours * 3600_000);
   await withTransaction(async () => {
@@ -265,7 +271,8 @@ export function sessionCookieName(): string {
 
 export async function getSessionUser(): Promise<AuthUser | null> {
   const store = await cookies();
-  const token = store.get(sessionCookieName())?.value ?? store.get(SESSION_COOKIE)?.value ?? store.get("di_session")?.value;
+  const token = store.get(sessionCookieName())?.value
+    ?? (config.security.cookieSecure ? undefined : (store.get(SESSION_COOKIE)?.value ?? store.get("di_session")?.value));
   if (!token) return null;
   const tokenHash = sha256Hex(token);
   const row = await one<SessionRow>(

@@ -17,7 +17,8 @@ async function main() {
   const outDir = outIndex >= 0 && args[outIndex + 1]
     ? path.resolve(args[outIndex + 1])
     : path.resolve("backups", `postgres-${new Date().toISOString().replace(/[:.]/g, "-")}`);
-  fs.mkdirSync(path.join(outDir, "tables"), { recursive: true });
+  const tablesDir = path.resolve(outDir, "tables");
+  fs.mkdirSync(tablesDir, { recursive: true });
   const tables = await listPublicTables();
   const manifest: BackupManifest = {
     createdAt: new Date().toISOString(),
@@ -27,9 +28,11 @@ async function main() {
   };
   for (const table of tables) {
     const rows = await exportTableRows(table);
+    const target = path.resolve(tablesDir, `${table}.json`);
+    if (!target.startsWith(tablesDir + path.sep)) throw new Error(`Unsafe table name: ${table}`);
     const file = path.join("tables", `${table}.json`);
-    fs.writeFileSync(path.join(outDir, file), JSON.stringify(rows));
-    const digest = sha256File(path.join(outDir, file));
+    fs.writeFileSync(target, JSON.stringify(rows));
+    const digest = sha256File(target);
     manifest.tables.push({ table, rows: rows.length, file, sha256: digest });
     manifest.totalRows += rows.length;
   }

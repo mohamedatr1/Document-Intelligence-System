@@ -29,6 +29,7 @@ export default function DataRetentionPage() {
         <li><strong>Login-attempt and rate-limit records</strong>: retained for operational windows (login lockout 15 minutes; rate limits up to 7 days by the maintenance job).</li>
         <li><strong>Metric events</strong>: pruned after 180 days by daily maintenance.</li>
         <li><strong>Idempotency keys</strong>: pruned after 7 days.</li>
+        <li><strong>Unverified signups</strong>: a workspace whose sole owner has not verified their email after 7 days (and which has no documents or other users) is deleted by daily maintenance so abandoned or squatted emails do not remain reserved.</li>
       </ul>
 
       <h2 className="mt-6 text-[1.08rem] font-semibold text-ink-900">3. Audit history</h2>

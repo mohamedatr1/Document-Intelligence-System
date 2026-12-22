@@ -78,6 +78,24 @@ export async function runRetention(): Promise<RetentionReport[]> {
     });
   }
 
+  const expiredTokenCutoff = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+  await run("DELETE FROM password_reset_tokens WHERE expires_at < ?", expiredTokenCutoff);
+  await run("DELETE FROM email_verification_tokens WHERE expires_at < ?", expiredTokenCutoff);
+
+  // Reclaim abandoned unverified signups after 7 days so squatted emails do not block registration.
+  const staleUnverifiedCutoff = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
+  const staleUnverifiedOrgs = await all<{ id: string }>(
+    `SELECT o.id FROM orgs o
+     JOIN users u ON u.org_id = o.id AND u.role = 'owner' AND u.email_verified_at IS NULL
+     WHERE o.created_at < ?
+       AND (SELECT COUNT(*) FROM users u2 WHERE u2.org_id = o.id) = 1
+       AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.org_id = o.id)`,
+    staleUnverifiedCutoff,
+  );
+  for (const org of staleUnverifiedOrgs) {
+    await run("DELETE FROM orgs WHERE id = ?", org.id);
+  }
+
   // Remove content-addressed blobs with no remaining references (e.g. after cascade deletes).
   let orphanBlobsRemoved = 0;
   const orphans = await all<{ id: string; sha256: string }>("SELECT id, sha256 FROM blobs WHERE ref_count <= 0");

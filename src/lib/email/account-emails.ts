@@ -2,7 +2,12 @@ import { sendTransactionalEmail } from "./mailer";
 import { escapeHtml, passwordResetTtlMinutes } from "../auth/account";
 
 export function publicAppOrigin(request: Request, configuredOrigins: readonly string[]): string {
-  return (configuredOrigins[0] ?? new URL(request.url).origin).replace(/\/$/, "");
+  const configured = configuredOrigins[0];
+  if (configured) return configured.replace(/\/$/, "");
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("DOC_INTEL_PUBLIC_ORIGIN must be configured before sending account emails");
+  }
+  return new URL(request.url).origin.replace(/\/$/, "");
 }
 
 function layout(name: string, intro: string, ctaLabel: string, url: string, note: string): { text: string; html: string } {

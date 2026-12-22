@@ -21,9 +21,9 @@ This application runs as a Vercel-native deployment:
 - **Abuse controls**: per-IP signup/reset rate limits, per-workspace monthly document, storage
   and active-member quotas (defaults 500 docs / 2048 MB / 20 members; override per org via
   `org_settings` key `quota`). Usage is shown in Settings → Usage & quotas.
-- **MFA skip policy**: MFA setup can only be deferred when `DOC_INTEL_ALLOW_MFA_SKIP=true`, and
-  only for `DOC_INTEL_MFA_SKIP_HOURS` hours. After expiry the user is prompted again. Set the
-  flag to `false` for normal operation.
+- **MFA skip policy**: MFA setup can only be deferred when `DOC_INTEL_ALLOW_MFA_SKIP=true`, once per
+  account, and only for `DOC_INTEL_MFA_SKIP_HOURS` hours. After expiry the user is prompted again
+  and cannot re-skip. Set the flag to `false` for normal operation.
 - **Offboarding**: non-owner users can delete/anonymise their own account; owners can
   permanently delete the workspace with password + slug confirmation in Settings → Danger zone.
 - **Operations**: `/api/health/ready` checks DB connectivity and storage configuration for uptime

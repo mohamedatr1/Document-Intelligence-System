@@ -4,12 +4,12 @@ import { errors } from "../errors";
 import { recordAudit } from "../observability/audit";
 import { log } from "../observability/logging";
 import { recordMetric } from "../observability/metrics";
-import { putBlob } from "../storage/blob-store";
+import { putBlob, releaseBlob } from "../storage/blob-store";
 import { newId, nowIso, safeJsonParse, sha256Hex } from "../util";
 import { validateUpload, type ValidatedFile } from "./file-validation";
 import { enqueuePipelineRun } from "../pipeline/queue";
 import { publishJob } from "../pipeline/queue-transport";
-import { assertIngestQuota } from "../org-quotas";
+import { assertIngestQuota, lockOrgQuota } from "../org-quotas";
 
 export type IngestResult = {
   documentId: string;
@@ -73,7 +73,9 @@ function idempotencyContext(input: IngestInput): IdempotencyContext | null {
 
 async function reserveIdempotency(orgId: string, context: IdempotencyContext): Promise<void> {
   const res = await run(
-    "INSERT INTO idempotency_keys (id, org_id, scope, key, request_hash, response_json, created_at) VALUES (?,?,?,?,?,?,?)",
+    `INSERT INTO idempotency_keys (id, org_id, scope, key, request_hash, response_json, created_at)
+     VALUES (?,?,?,?,?,?,?)
+     ON CONFLICT (org_id, scope, key) DO NOTHING`,
     newId("key"), orgId, "ingest", context.key, context.requestHash, null, nowIso(),
   );
   if (!res.changes) throw errors.conflict("An identical ingest request is already in progress");
@@ -164,47 +166,58 @@ export async function ingestDocument(input: IngestInput): Promise<IngestResult> 
   const now = nowIso();
   const title = titleFromName(file.safeName);
 
-  const result = await withTransaction(async () => {
-    if (idempotency) {
-      const cached = await idempotentResponse(input.orgId, idempotency.key, idempotency.requestHash);
-      if (cached) return cached;
-      await reserveIdempotency(input.orgId, idempotency);
-    }
-    await run(
-      `INSERT INTO documents (id, org_id, title, original_filename, status, category, category_confidence, current_version_id,
-        created_by, created_at, updated_at, notes)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-      documentId, input.orgId, title, file.safeName, "processing", null, null, versionId,
-      input.actorId, now, now, input.note ?? null,
-    );
-    await run(
-      `INSERT INTO document_versions (id, document_id, org_id, version_no, blob_id, sha256, mime, size, page_count, source, upload_note, created_by, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      versionId, documentId, input.orgId, 1, blob.id, file.sha256, file.mime, file.size, file.pageCount,
-      input.source, input.note ?? null, input.actorId, now,
-    );
-    const queued = await enqueuePipelineRun({
-      orgId: input.orgId,
-      documentId,
-      documentVersionId: versionId,
-      triggeredBy: `${input.actorType}:${input.actorId}`,
-      providerKey: input.providerKey ?? providerStatus().activeProvider,
+  let result: IngestResult;
+  try {
+    result = await withTransaction(async () => {
+      await lockOrgQuota(input.orgId);
+      await assertIngestQuota(input.orgId, file.size, true);
+      if (idempotency) {
+        const cached = await idempotentResponse(input.orgId, idempotency.key, idempotency.requestHash);
+        if (cached) return cached;
+        await reserveIdempotency(input.orgId, idempotency);
+      }
+      await run(
+        `INSERT INTO documents (id, org_id, title, original_filename, status, category, category_confidence, current_version_id,
+          created_by, created_at, updated_at, notes)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+        documentId, input.orgId, title, file.safeName, "processing", null, null, versionId,
+        input.actorId, now, now, input.note ?? null,
+      );
+      await run(
+        `INSERT INTO document_versions (id, document_id, org_id, version_no, blob_id, sha256, mime, size, page_count, source, upload_note, created_by, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        versionId, documentId, input.orgId, 1, blob.id, file.sha256, file.mime, file.size, file.pageCount,
+        input.source, input.note ?? null, input.actorId, now,
+      );
+      const queued = await enqueuePipelineRun({
+        orgId: input.orgId,
+        documentId,
+        documentVersionId: versionId,
+        triggeredBy: `${input.actorType}:${input.actorId}`,
+        providerKey: input.providerKey ?? providerStatus().activeProvider,
+      });
+      const created: IngestResult = {
+        documentId,
+        versionId,
+        pipelineRunId: queued.runId,
+        duplicate: false,
+        duplicateOfDocumentId: null,
+        status: "processing",
+        versionNo: 1,
+        reusedIdempotencyKey: false,
+      };
+      if (idempotency) await completeIdempotency(input.orgId, idempotency, created);
+      return created;
     });
-    const created: IngestResult = {
-      documentId,
-      versionId,
-      pipelineRunId: queued.runId,
-      duplicate: false,
-      duplicateOfDocumentId: null,
-      status: "processing",
-      versionNo: 1,
-      reusedIdempotencyKey: false,
-    };
-    if (idempotency) await completeIdempotency(input.orgId, idempotency, created);
-    return created;
-  });
+  } catch (err) {
+    await releaseBlob(blob.id);
+    throw err;
+  }
 
-  if (result.reusedIdempotencyKey) return result;
+  if (result.reusedIdempotencyKey) {
+    await releaseBlob(blob.id);
+    return result;
+  }
 
   if (result.pipelineRunId) {
     const firstJob = await one<{ id: string }>("SELECT id FROM jobs WHERE pipeline_run_id = ? AND stage = 'inspect' LIMIT 1", result.pipelineRunId);
@@ -256,48 +269,59 @@ async function ingestNewVersion(input: IngestInput, file: ValidatedFile, idempot
   const versionId = newId("dvr");
   const now = nowIso();
 
-  const result = await withTransaction(async () => {
-    if (idempotency) {
-      const cached = await idempotentResponse(input.orgId, idempotency.key, idempotency.requestHash);
-      if (cached) return cached;
-      await reserveIdempotency(input.orgId, idempotency);
-    }
-    await run(
-      `INSERT INTO document_versions (id, document_id, org_id, version_no, blob_id, sha256, mime, size, page_count, source, upload_note, created_by, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      versionId, doc.id, input.orgId, maxVersion + 1, blob.id, file.sha256, file.mime, file.size, file.pageCount,
-      input.source, input.note ?? null, input.actorId, now,
-    );
-    await run(
-      "UPDATE approvals SET revoked_at=?, revoked_by=? WHERE document_id=? AND revoked_at IS NULL",
-      now, input.actorId, doc.id,
-    );
-    await run(
-      `UPDATE documents SET current_version_id = ?, status = 'processing', approved_at = NULL, approved_by = NULL, updated_at = ? WHERE id = ?`,
-      versionId, now, doc.id,
-    );
-    const queued = await enqueuePipelineRun({
-      orgId: input.orgId,
-      documentId: doc.id,
-      documentVersionId: versionId,
-      triggeredBy: `${input.actorType}:${input.actorId}`,
-      providerKey: input.providerKey ?? providerStatus().activeProvider,
+  let result: IngestResult;
+  try {
+    result = await withTransaction(async () => {
+      await lockOrgQuota(input.orgId);
+      await assertIngestQuota(input.orgId, file.size, false);
+      if (idempotency) {
+        const cached = await idempotentResponse(input.orgId, idempotency.key, idempotency.requestHash);
+        if (cached) return cached;
+        await reserveIdempotency(input.orgId, idempotency);
+      }
+      await run(
+        `INSERT INTO document_versions (id, document_id, org_id, version_no, blob_id, sha256, mime, size, page_count, source, upload_note, created_by, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        versionId, doc.id, input.orgId, maxVersion + 1, blob.id, file.sha256, file.mime, file.size, file.pageCount,
+        input.source, input.note ?? null, input.actorId, now,
+      );
+      await run(
+        "UPDATE approvals SET revoked_at=?, revoked_by=? WHERE document_id=? AND revoked_at IS NULL",
+        now, input.actorId, doc.id,
+      );
+      await run(
+        `UPDATE documents SET current_version_id = ?, status = 'processing', approved_at = NULL, approved_by = NULL, updated_at = ? WHERE id = ?`,
+        versionId, now, doc.id,
+      );
+      const queued = await enqueuePipelineRun({
+        orgId: input.orgId,
+        documentId: doc.id,
+        documentVersionId: versionId,
+        triggeredBy: `${input.actorType}:${input.actorId}`,
+        providerKey: input.providerKey ?? providerStatus().activeProvider,
+      });
+      const created: IngestResult = {
+        documentId: doc.id,
+        versionId,
+        pipelineRunId: queued.runId,
+        duplicate: false,
+        duplicateOfDocumentId: null,
+        status: "processing",
+        versionNo: maxVersion + 1,
+        reusedIdempotencyKey: false,
+      };
+      if (idempotency) await completeIdempotency(input.orgId, idempotency, created);
+      return created;
     });
-    const created: IngestResult = {
-      documentId: doc.id,
-      versionId,
-      pipelineRunId: queued.runId,
-      duplicate: false,
-      duplicateOfDocumentId: null,
-      status: "processing",
-      versionNo: maxVersion + 1,
-      reusedIdempotencyKey: false,
-    };
-    if (idempotency) await completeIdempotency(input.orgId, idempotency, created);
-    return created;
-  });
+  } catch (err) {
+    await releaseBlob(blob.id);
+    throw err;
+  }
 
-  if (result.reusedIdempotencyKey) return result;
+  if (result.reusedIdempotencyKey) {
+    await releaseBlob(blob.id);
+    return result;
+  }
 
   if (result.pipelineRunId) {
     const firstJob = await one<{ id: string }>("SELECT id FROM jobs WHERE pipeline_run_id = ? AND stage = 'inspect' LIMIT 1", result.pipelineRunId);

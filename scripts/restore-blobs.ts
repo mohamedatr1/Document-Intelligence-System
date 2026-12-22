@@ -33,14 +33,26 @@ async function main() {
   const manifest = JSON.parse(fs.readFileSync(path.join(inDir, "manifest.json"), "utf8")) as BlobManifest;
   const prefix = arg("--prefix") ?? "";
   const verify = process.argv.includes("--verify");
+  function assertSafeBlobPath(value: string, label: string): void {
+    if (!value || value.startsWith("/") || value.startsWith("\\") || /^[a-zA-Z]:/.test(value)) {
+      throw new Error(`Unsafe ${label}: ${value}`);
+    }
+    if (value.split(/[\\/]/).some((part) => part === ".." || part === "." || part === "")) {
+      throw new Error(`Unsafe ${label}: ${value}`);
+    }
+  }
+  if (prefix) assertSafeBlobPath(prefix.replace(/\/+$/, ""), "restore prefix");
   let restored = 0;
   let verified = 0;
   for (const entry of manifest.blobs) {
-    const filePath = path.join(inDir, entry.file);
+    assertSafeBlobPath(entry.pathname, "blob pathname");
+    const filePath = path.resolve(inDir, entry.file);
+    if (!filePath.startsWith(inDir + path.sep)) throw new Error(`Unsafe backup path: ${entry.file}`);
     const bytes = fs.readFileSync(filePath);
     const digest = crypto.createHash("sha256").update(bytes).digest("hex");
     if (digest !== entry.sha256) throw new Error(`Checksum mismatch for ${entry.file}`);
     const targetPathname = prefix ? `${prefix.replace(/\/+$/, "")}/${entry.pathname}` : entry.pathname;
+    assertSafeBlobPath(targetPathname, "target pathname");
     await put(targetPathname, bytes, {
       access: "private",
       token,

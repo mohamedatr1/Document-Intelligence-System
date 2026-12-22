@@ -11,7 +11,7 @@ import { readBlob, putBlob, releaseBlob } from "../storage/blob-store";
 import { recordMetric } from "../observability/metrics";
 import { recordAudit } from "../observability/audit";
 import { log } from "../observability/logging";
-import { assertStorageQuota } from "../org-quotas";
+import { assertStorageQuota, lockOrgQuota } from "../org-quotas";
 import { newId, nowIso, safeJsonParse, sha256Hex } from "../util";
 import { errors } from "../errors";
 import type { RunRow, Stage } from "./queue";
@@ -95,9 +95,10 @@ export async function stageInspect(runRow: RunRow): Promise<StageResult> {
 
   const oldBlobIds = oldPageImages.map((row) => row.image_blob_id).filter((id): id is string => Boolean(id));
   const pageImageBytes = pageRows.reduce((sum, page) => sum + page.png.byteLength, 0);
-  await assertStorageQuota(runRow.org_id, pageImageBytes);
 
   await withTransaction(async () => {
+    await lockOrgQuota(runRow.org_id);
+    await assertStorageQuota(runRow.org_id, pageImageBytes);
     await run("DELETE FROM pages WHERE document_version_id = ?", version.id);
     for (const page of pageRows) {
       const blob = await putBlob(page.png, "image/png", "page_image");

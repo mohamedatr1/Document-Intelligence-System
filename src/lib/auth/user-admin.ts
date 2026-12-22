@@ -5,7 +5,7 @@ import { recordAudit } from "../observability/audit";
 import { newId, nowIso, randomToken } from "../util";
 import { hashPassword, verifyPassword } from "./password";
 import { revokeUserSessions, roleAtLeast, type AuthUser, type Role } from "./session";
-import { assertMemberQuota } from "../org-quotas";
+import { assertMemberQuota, lockOrgQuota } from "../org-quotas";
 
 const ROLES: Role[] = ["owner", "admin", "reviewer", "viewer"];
 const MIN_PASSWORD_LENGTH = 12;
@@ -68,20 +68,24 @@ export async function createUser(
   const email = normalizeEmail(input.email);
   const name = validateName(input.name);
   const role = validateRole(input.role);
+  if (role === "owner" && actor.role !== "owner") throw errors.forbidden("Only an owner can create another owner");
   const generated = !input.password;
   const password = input.password ?? generateTemporaryPassword();
   const passwordHash = await validateNewPassword(password);
 
   const existing = await one<{ id: string }>("SELECT id FROM users WHERE lower(email) = lower(?)", email);
   if (existing) throw errors.conflict("A user with this email already exists");
-  await assertMemberQuota(actor.orgId);
 
   const id = newId("usr");
   const now = nowIso();
-  await run(
-    "INSERT INTO users (id, org_id, email, name, password_hash, role, is_active, must_change_password, email_verified_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-    id, actor.orgId, email, name, passwordHash, role, 1, 1, now, now,
-  );
+  await withTransaction(async () => {
+    await lockOrgQuota(actor.orgId);
+    await assertMemberQuota(actor.orgId);
+    await run(
+      "INSERT INTO users (id, org_id, email, name, password_hash, role, is_active, must_change_password, email_verified_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+      id, actor.orgId, email, name, passwordHash, role, 1, 1, now, now,
+    );
+  });
   await recordAudit({
     orgId: actor.orgId,
     actor: { type: "user", id: actor.id },
@@ -96,6 +100,9 @@ export async function createUser(
 export async function setUserActive(actor: AuthUser, userId: string, active: boolean): Promise<{ id: string; isActive: boolean }> {
   requireAdmin(actor);
   const target = await targetUser(actor.orgId, userId);
+  if (target.role === "owner" && actor.role !== "owner") {
+    throw errors.forbidden("Only an owner can enable or disable an owner account");
+  }
   if (!active && target.id === actor.id) throw errors.validation("You cannot disable your own account");
   if (!active && target.role === "owner" && target.is_active === 1 && (await activeOwnerCount(actor.orgId, target.id)) === 0) {
     throw errors.validation("At least one active owner must remain");
@@ -117,6 +124,9 @@ export async function setUserRole(actor: AuthUser, userId: string, roleInput: Ro
   requireAdmin(actor);
   const role = validateRole(roleInput);
   const target = await targetUser(actor.orgId, userId);
+  if ((target.role === "owner" || role === "owner") && actor.role !== "owner") {
+    throw errors.forbidden("Only an owner can grant or change the owner role");
+  }
   if (target.id === actor.id && role !== "owner") {
     throw errors.validation("Owners cannot demote their own account");
   }
@@ -142,12 +152,17 @@ export async function resetUserPassword(
 ): Promise<{ id: string; temporaryPassword?: string }> {
   requireAdmin(actor);
   const target = await targetUser(actor.orgId, userId);
+  if (target.role === "owner" && actor.role !== "owner") {
+    throw errors.forbidden("Only an owner can reset an owner's password");
+  }
   const generated = !suppliedPassword;
   const password = suppliedPassword ?? generateTemporaryPassword();
   const passwordHash = await validateNewPassword(password);
 
+  const now = nowIso();
   await withTransaction(async () => {
     await run("UPDATE users SET password_hash=?, must_change_password=1 WHERE id=? AND org_id=?", passwordHash, target.id, actor.orgId);
+    await run("UPDATE password_reset_tokens SET used_at=? WHERE user_id=? AND used_at IS NULL", now, target.id);
   });
   await revokeUserSessions(target.id);
   await recordAudit({
@@ -169,7 +184,10 @@ export async function changeOwnPassword(actor: AuthUser, currentPassword: string
   }
   if (newPassword === currentPassword) throw errors.validation("New password must be different from the current password");
   const passwordHash = await validateNewPassword(newPassword);
-  await run("UPDATE users SET password_hash=?, must_change_password=0 WHERE id=? AND org_id=?", passwordHash, actor.id, actor.orgId);
+  await withTransaction(async () => {
+    await run("UPDATE users SET password_hash=?, must_change_password=0 WHERE id=? AND org_id=?", passwordHash, actor.id, actor.orgId);
+    await run("UPDATE password_reset_tokens SET used_at=? WHERE user_id=? AND used_at IS NULL", nowIso(), actor.id);
+  });
   await revokeUserSessions(actor.id, actor.sessionId);
   await recordAudit({
     orgId: actor.orgId,

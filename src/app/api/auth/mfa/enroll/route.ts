@@ -10,6 +10,7 @@ export async function POST(request: Request) {
     assertSameOrigin(request);
     const user = await getSessionUser();
     if (!user) throw errors.unauthorized();
+    if (user.mfaEnabled && !user.mfaVerified) throw errors.forbidden("Verify two-step verification before changing enrollment");
     const body = await readJson<{ action?: string; code?: string }>(request, 32_000);
     if (body.action === "enroll") return json(await beginTotpEnrollment(user));
     if (body.action === "confirm") {

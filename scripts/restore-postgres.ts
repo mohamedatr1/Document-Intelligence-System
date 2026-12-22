@@ -8,12 +8,14 @@ async function main() {
   if (!input) throw new Error("Usage: npx tsx scripts/restore-postgres.ts <backup-directory>");
   const inDir = path.resolve(input);
   const manifest = JSON.parse(fs.readFileSync(path.join(inDir, "manifest.json"), "utf8")) as BackupManifest;
+  const manifestByTable = new Map<string, BackupManifest["tables"][number] & { resolvedFile: string }>();
   for (const entry of manifest.tables) {
-    const file = path.join(inDir, entry.file);
+    const file = path.resolve(inDir, entry.file);
+    if (!file.startsWith(inDir + path.sep)) throw new Error(`Unsafe backup path: ${entry.file}`);
     if (!fs.existsSync(file)) throw new Error(`Missing backup file: ${entry.file}`);
     if (sha256File(file) !== entry.sha256) throw new Error(`Checksum mismatch: ${entry.file}`);
+    manifestByTable.set(entry.table, { ...entry, resolvedFile: file });
   }
-  const manifestByTable = new Map(manifest.tables.map((entry) => [entry.table, entry]));
   const ordered = await fkOrderedTables();
   const missing = manifest.tables.filter((entry) => !ordered.includes(entry.table));
   if (missing.length) throw new Error(`Target schema is missing tables: ${missing.map((entry) => entry.table).join(", ")}`);
@@ -25,7 +27,7 @@ async function main() {
   for (const table of ordered) {
     const entry = manifestByTable.get(table);
     if (!entry) continue;
-    const rows = JSON.parse(fs.readFileSync(path.join(inDir, entry.file), "utf8")) as unknown[];
+    const rows = JSON.parse(fs.readFileSync(entry.resolvedFile, "utf8")) as unknown[];
     if (!rows.length) continue;
     const columns = (await listTableColumns(table)).filter((column) => !column.isGenerated);
     const hasIdentity = columns.some((column) => column.isIdentity);
