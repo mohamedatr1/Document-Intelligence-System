@@ -42,7 +42,7 @@ Boundaries: browser ↔ Next.js; Next.js ↔ SQLite/filesystem; worker ↔ provi
 | 13 | Temporary file leakage | Extraction temp dirs | No extraction temp files; blobs written with `wx` to a unique temp name then renamed; quarantine directory for rejected bytes (policy-controlled) | `blob-store.ts` |
 | 14 | Retention / deletion failures | Data kept forever | Soft delete stops processing; purge job removes soft-deleted documents past policy, releases blobs, expires sessions/keys/metrics; every purge audited | `src/lib/maintenance/retention.ts`, `npm run retention` |
 | 15 | Data leakage to a model provider | Sending documents externally | Default provider is fully offline; live provider requires explicit env + key; only extracted text is sent (not files); provider status is displayed to users; decision documented | `README.md`, `docs/EVALUATION.md` |
-| 16 | Approval of unverified data | Workflow shortcuts | Server-enforced gate: required approvals, evidence, zero error rules; snapshot hash; reopening revokes | Integration tests, `approvalReadiness` |
+| 16 | Approval of unverified data | Workflow shortcuts | Server-enforced gate: required approvals, evidence, zero error rules; snapshot hash; reopening revokes; approved documents reject field and request-changes/reject mutations until reopened; soft-deleted documents reject review and reprocess mutations | Integration tests, `approvalReadiness`, `review.integration.test.ts` reopen/guard tests |
 
 ## 5. Adversarial test coverage
 
@@ -58,6 +58,8 @@ Boundaries: browser ↔ Next.js; Next.js ↔ SQLite/filesystem; worker ↔ provi
 - Permanent extraction failure: run failed, OCR preserved, error recorded.
 - Duplicate invoice: business rule blocks approval.
 - Ambiguous date: no guessed value; structural error raised.
+- Approved-document mutation without reopen: rejected; reopen revokes the snapshot, permits edits and a new approval snapshot.
+- Review or reprocess mutation on a soft-deleted document: rejected.
 
 ## 6. Data handling and provider limitations
 

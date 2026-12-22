@@ -401,6 +401,9 @@ export function requestChanges(input: { orgId: string; user: AuthUser; docId: st
   requireReviewer(input.user);
   const doc = getDocumentRow(input.orgId, input.docId);
   if (!doc) throw errors.notFound("Document not found");
+  if (doc.deleted_at) throw errors.conflict("Document is deleted");
+  if (doc.status === "approved") throw errors.conflict("Document is already approved; reopen review before requesting changes or rejecting it");
+  if (!input.note.trim()) throw errors.validation("A note is required");
   const action = input.action ?? "request_changes";
   const now = nowIso();
   withTransaction(() => {
@@ -431,6 +434,7 @@ export function reprocessDocument(input: { orgId: string; actor: Actor; docId: s
   }
   const doc = getDocumentRow(input.orgId, input.docId);
   if (!doc) throw errors.notFound("Document not found");
+  if (doc.deleted_at) throw errors.conflict("Document is deleted");
   if (!doc.current_version_id) throw errors.conflict("Document has no current version");
   const previous = latestRun(input.orgId, doc.id);
   if (previous && ["queued", "running"].includes(previous.status)) throw errors.conflict("A run is already active; cancel it before reprocessing");

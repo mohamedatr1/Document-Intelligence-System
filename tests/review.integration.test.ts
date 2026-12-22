@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { one, run } from "@/lib/db/client";
 import { ingest, setup, clearOrgDocuments, caseByKey, resolvedFieldsFor, userFor, type TestOrg } from "./helpers";
 import {
-  approvalReadiness, applyFieldDecision, approveDocument, reprocessDocument,
+  approvalReadiness, applyFieldDecision, approveDocument, reopenDocument, requestChanges, reprocessDocument, softDeleteDocument,
 } from "@/lib/documents/review-service";
 import { runExtraction } from "@/lib/extraction/engine";
 import { getSchema } from "@/lib/extraction/schemas";
@@ -23,6 +23,14 @@ beforeAll(async () => {
 beforeEach(() => {
   clearOrgDocuments(org.orgId);
 });
+
+function approveRequiredFields(documentId: string): void {
+  const required = resolvedFieldsFor(documentId, org.orgId).resolved.filter((f) => f.is_required);
+  for (const field of required) {
+    if (field.status === "approved") continue;
+    applyFieldDecision({ orgId: org.orgId, user: reviewer, fieldId: field.id, action: "approve", reason: "Verified against page" });
+  }
+}
 
 describe("human review", () => {
   it("preserves the original extraction when a reviewer corrects a value", async () => {
@@ -110,6 +118,96 @@ describe("human review", () => {
     const approvals = one<{ c: number }>("SELECT COUNT(*) c FROM approvals WHERE document_version_id=? AND revoked_at IS NULL", result.versionId)!;
     expect(approvals.c).toBe(1);
   }, 180_000);
+
+  it("requires reopening an approved document before review actions can change it", async () => {
+    const result = await ingest(caseByKey("inv_clean_basic"), org);
+    approveRequiredFields(result.documentId);
+    const approval = approveDocument({ orgId: org.orgId, user: reviewer, docId: result.documentId, note: "Initial approval" });
+    expect(approval.approvalId).toBeTruthy();
+    const before = one<{ status: string; approved_at: string | null; approved_by: string | null }>(
+      "SELECT status, approved_at, approved_by FROM documents WHERE id = ?", result.documentId,
+    )!;
+    expect(before.status).toBe("approved");
+
+    expect(() => requestChanges({
+      orgId: org.orgId, user: reviewer, docId: result.documentId, note: "Please change something",
+    })).toThrow(/already approved.*reopen/i);
+    expect(() => requestChanges({
+      orgId: org.orgId, user: reviewer, docId: result.documentId, note: "Rejecting", action: "reject_document",
+    })).toThrow(/already approved.*reopen/i);
+
+    const after = one<{ status: string; approved_at: string | null; approved_by: string | null }>(
+      "SELECT status, approved_at, approved_by FROM documents WHERE id = ?", result.documentId,
+    )!;
+    expect(after).toEqual(before);
+    expect(one<{ c: number }>("SELECT COUNT(*) c FROM approvals WHERE document_id = ? AND revoked_at IS NULL", result.documentId)!.c).toBe(1);
+    expect(one<{ c: number }>(
+      "SELECT COUNT(*) c FROM review_decisions WHERE document_id = ? AND action IN ('request_changes','reject_document')", result.documentId,
+    )!.c).toBe(0);
+  }, 180_000);
+
+  it("revokes the active approval on reopen, allows edits, and records a new snapshot", async () => {
+    const result = await ingest(caseByKey("inv_clean_basic"), org);
+    approveRequiredFields(result.documentId);
+    const first = approveDocument({ orgId: org.orgId, user: reviewer, docId: result.documentId, note: "Initial approval" });
+
+    reopenDocument({ orgId: org.orgId, user: reviewer, docId: result.documentId, note: "Supplier issued a corrected copy" });
+    const reopened = one<{ status: string; approved_at: string | null; approved_by: string | null }>(
+      "SELECT status, approved_at, approved_by FROM documents WHERE id = ?", result.documentId,
+    )!;
+    expect(reopened.status).toBe("needs_review");
+    expect(reopened.approved_at).toBeNull();
+    expect(reopened.approved_by).toBeNull();
+
+    const revoked = one<{ revoked_at: string | null; revoked_by: string | null }>(
+      "SELECT revoked_at, revoked_by FROM approvals WHERE id = ?", first.approvalId,
+    )!;
+    expect(revoked.revoked_at).toBeTruthy();
+    expect(revoked.revoked_by).toBe(reviewer.id);
+    expect(one<{ c: number }>("SELECT COUNT(*) c FROM approvals WHERE document_id = ? AND revoked_at IS NULL", result.documentId)!.c).toBe(0);
+    expect(one<{ c: number }>(
+      "SELECT COUNT(*) c FROM audit_events WHERE entity_id = ? AND action = 'document.reopened'", result.documentId,
+    )!.c).toBe(1);
+
+    const reopenDecision = one<{ action: string; old_value: string | null; new_value: string | null; reason: string | null }>(
+      "SELECT action, old_value, new_value, reason FROM review_decisions WHERE document_id = ? AND action = 'reopen' ORDER BY created_at DESC LIMIT 1",
+      result.documentId,
+    )!;
+    expect(reopenDecision).toMatchObject({
+      action: "reopen", old_value: "approved", new_value: "needs_review", reason: "Supplier issued a corrected copy",
+    });
+    expect(() => reopenDocument({ orgId: org.orgId, user: reviewer, docId: result.documentId })).toThrow(/Only approved documents can be reopened/i);
+
+    // Field decisions are accepted again after reopening, and re-approval creates a new snapshot.
+    const field = resolvedFieldsFor(result.documentId, org.orgId).resolved.find((f) => f.field_path === "supplier_name")!;
+    const decision = applyFieldDecision({
+      orgId: org.orgId, user: reviewer, fieldId: field.id, action: "approve", reason: "Re-verified after reopen",
+    });
+    expect(decision.status).toBe("approved");
+    const second = approveDocument({ orgId: org.orgId, user: reviewer, docId: result.documentId, note: "Approved after reopen" });
+    expect(second.approvalId).not.toBe(first.approvalId);
+    expect(one<{ c: number }>("SELECT COUNT(*) c FROM approvals WHERE document_id = ?", result.documentId)!.c).toBe(2);
+    expect(one<{ c: number }>("SELECT COUNT(*) c FROM approvals WHERE document_id = ? AND revoked_at IS NULL", result.documentId)!.c).toBe(1);
+    expect(one<{ revoked_at: string | null }>("SELECT revoked_at FROM approvals WHERE id = ?", first.approvalId)!.revoked_at).toBeTruthy();
+  }, 180_000);
+
+  it("rejects review and reprocess mutations on a soft-deleted document", async () => {
+    const admin = userFor("admin@northwind.test");
+    const result = await ingest(caseByKey("inv_clean_basic"), org);
+    softDeleteDocument(org.orgId, admin, result.documentId);
+
+    expect(() => requestChanges({
+      orgId: org.orgId, user: reviewer, docId: result.documentId, note: "Try to change",
+    })).toThrow(/deleted/i);
+    expect(() => reprocessDocument({
+      orgId: org.orgId, actor: { id: reviewer.id, type: "user", role: "reviewer" }, docId: result.documentId,
+    })).toThrow(/deleted/i);
+
+    expect(one<{ status: string }>("SELECT status FROM documents WHERE id = ?", result.documentId)!.status).toBe("deleted");
+    expect(one<{ c: number }>(
+      "SELECT COUNT(*) c FROM pipeline_runs WHERE document_id = ? AND status IN ('queued','running')", result.documentId,
+    )!.c).toBe(0);
+  }, 120_000);
 
   it("prevents reviewers from another organisation from acting on a document", async () => {
     const result = await ingest(caseByKey("inv_clean_basic"), org);
