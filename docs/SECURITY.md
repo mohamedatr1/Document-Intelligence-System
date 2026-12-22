@@ -35,7 +35,7 @@ Boundaries: browser ↔ Next.js; Next.js ↔ SQLite/filesystem; worker ↔ provi
 | 6 | Prompt injection in documents | Instructions targeting the extractor | Document text delimited as untrusted; system prompt forbids following content instructions; model has no tools; strict JSON schema; unknown paths dropped; every quote verified against our text layer; injection indicators raise warnings/audit; human approval remains mandatory | `tests/validation.test.ts`, `tests/pipeline.integration.test.ts` (injected total remains 1785, not 1.00), benchmark case `inv_prompt_injection` |
 | 7 | Fabricated evidence | Model invents pages/quotes | Page numbers are derived from our text layer, never accepted from the provider; quotes not found are `unsupported`, with no bbox and a blocking validation error; approval is refused for unsupported evidence | `tests/validation.test.ts` "invented quote", `associateEvidence` |
 | 8 | Unsafe output interpretation | Treating JSON as trusted | Zod strict validation; raw vs normalised values separated; no silent coercion; schema failures recorded; no arbitrary actions from output | `tests/schemas.test.ts` |
-| 9 | Credential attacks | Password brute force, session theft | scrypt with per-user salts; generic login error; rate limiting; opaque 32-byte session tokens stored as SHA-256; HttpOnly, SameSite=Lax cookies; server-side expiry; cookie `Secure` when configured | `src/lib/auth/*` |
+| 9 | Credential attacks | Password brute force, session theft, MFA bypass/replay | scrypt with per-user salts; generic login error; rate limiting; opaque 32-byte session tokens stored as SHA-256; HttpOnly, SameSite=Lax cookies; server-side expiry; cookie `Secure` when configured; TOTP MFA with individually salted, single-use recovery codes; admin/owner MFA enrollment can be enforced | `src/lib/auth/*`, `tests/identity.test.ts` |
 | 10 | API key leakage/abuse | Stolen bearer token | Keys shown once, stored as SHA-256, prefixed for identification, revocable, last-used timestamp; per-key rate limit; org-scoped | Settings UI, `api_keys` table |
 | 11 | Authorization bypass through UI | Hidden buttons | Every mutation re-checks role server-side (`requireReviewer`/admin), including bulk actions, approval, reprocess, delete and API keys | `review-service.ts`, route handlers |
 | 12 | Sensitive data in logs | Debugging/log aggregation | Structured logs redact keys matching password/token/secret/cookie/snippet/content/text/prompt; document text is never logged; audit metadata excludes content | `src/lib/observability/logging.ts` |
@@ -57,6 +57,7 @@ Boundaries: browser ↔ Next.js; Next.js ↔ SQLite/filesystem; worker ↔ provi
 - Permanent extraction failure: run failed, OCR preserved, error recorded.
 - Duplicate invoice: business rule blocks approval.
 - Ambiguous date: no guessed value; structural error raised.
+- MFA recovery code verified once and consumed; legacy full-set hashes fail closed; admin MFA enforcement blocks unenrolled owner/admin sessions.
 
 ## 6. Data handling and provider limitations
 
