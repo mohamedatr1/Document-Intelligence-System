@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 export default async function UploadPage() {
   const user = await requirePageUser();
-  const recent = listDocuments(user.orgId, { limit: 100 });
+  const recent = await listDocuments(user.orgId, { limit: 100 });
   const canUpload = roleAtLeast(user.role, "reviewer");
   const requestHeaders = await headers();
   const origin = `${requestHeaders.get("x-forwarded-proto") ?? "http"}://${requestHeaders.get("host") ?? "localhost:3000"}`;
@@ -25,7 +25,7 @@ export default async function UploadPage() {
         <Card>
           <h2 className="section-title mb-4">New upload</h2>
           {canUpload ? (
-            <UploadForm documents={recent.rows.map((d) => ({ id: d.id, title: d.title, version: 1 }))} />
+            <UploadForm orgId={user.orgId} documents={recent.rows.map((d) => ({ id: d.id, title: d.title, version: 1 }))} />
           ) : (
             <p className="rounded-md border border-ink-200 bg-ink-50 p-4 text-[0.82rem] text-ink-600">
               Your role is read-only. Ask an administrator to grant reviewer access to ingest documents.

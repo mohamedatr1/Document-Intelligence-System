@@ -1,6 +1,5 @@
 import { seed } from "../src/lib/db/seed";
-import { db } from "../src/lib/db/client";
-import { all, one } from "../src/lib/db/client";
+import { all, closeDb, one } from "../src/lib/db/client";
 import { pdfFromPages, scannedPdfFromPages } from "../src/lib/benchmark/generator";
 import { CASES } from "../src/lib/benchmark/cases";
 import { ingestDocument } from "../src/lib/ingest/ingest-service";
@@ -47,20 +46,20 @@ if (ingest.pipelineRunId) {
   console.log(`pipeline finished in ${Date.now() - runStart}ms`);
 }
 
-const run = one<{ id: string; status: string; stage: string | null; provider: string; schema_key: string | null; classification_json: string | null; error: string | null }>(
+const run = await one<{ id: string; status: string; stage: string | null; provider: string; schema_key: string | null; classification_json: string | null; error: string | null }>(
   "SELECT id, status, stage, provider, schema_key, classification_json, error FROM pipeline_runs WHERE document_version_id = ? ORDER BY created_at DESC LIMIT 1",
   ingest.versionId,
 );
-const doc = one<{ title: string; category: string | null; category_confidence: number | null; status: string }>(
+const doc = await one<{ title: string; category: string | null; category_confidence: number | null; status: string }>(
   "SELECT title, category, category_confidence, status FROM documents WHERE id = ?",
   ingest.documentId,
 );
-const pages = loadPages(ingest.versionId);
-const fields = all<{ field_path: string; value_text: string | null; normalized_text: string | null; confidence: number | null; method: string; evidence_status: string; validation_status: string; status: string }>(
+const pages = await loadPages(ingest.versionId);
+const fields = await all<{ field_path: string; value_text: string | null; normalized_text: string | null; confidence: number | null; method: string; evidence_status: string; validation_status: string; status: string }>(
   "SELECT field_path, value_text, normalized_text, confidence, method, evidence_status, validation_status, status FROM extracted_fields WHERE document_version_id = ? ORDER BY field_path",
   ingest.versionId,
 );
-const validations = all<{ rule_code: string; severity: string; message: string; passed: number }>(
+const validations = await all<{ rule_code: string; severity: string; message: string; passed: number }>(
   "SELECT rule_code, severity, message, passed FROM validation_results WHERE document_version_id = ? ORDER BY severity, rule_code",
   ingest.versionId,
 );
@@ -80,12 +79,12 @@ const expected = JSON.stringify(benchCase.expected.fields);
 console.log("\n=== GROUND TRUTH (for manual comparison) ===");
 console.log(expected);
 
-const jobs = all<{ stage: string; status: string; attempts: number; duration_ms: number | null; last_error: string | null }>(
+const jobs = await all<{ stage: string; status: string; attempts: number; duration_ms: number | null; last_error: string | null }>(
   "SELECT stage, status, attempts, duration_ms, last_error FROM jobs WHERE pipeline_run_id = ? ORDER BY created_at",
   run!.id,
 );
 console.log("\n=== STAGES ===");
 for (const j of jobs) console.log(j);
 
-expireStaleJobsForDemo();
-db.close();
+await expireStaleJobsForDemo();
+await closeDb();

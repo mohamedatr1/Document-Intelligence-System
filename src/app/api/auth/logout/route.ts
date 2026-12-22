@@ -7,7 +7,7 @@ export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
     const user = await getSessionUser();
-    if (user) destroySession(user.sessionId);
+    if (user) await destroySession(user.sessionId);
     const res = NextResponse.json({ ok: true });
     res.cookies.set(sessionCookieName(), "", { path: "/", maxAge: 0 });
     return res;

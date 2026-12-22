@@ -23,7 +23,7 @@ type Metrics = {
 export default async function EvaluationDetailPage(props: { params: Promise<{ id: string }> }) {
   const user = await requirePageUser();
   const { id } = await props.params;
-  const run = one<{
+  const run = await one<{
     id: string; org_id: string; dataset_key: string; dataset_hash: string; provider: string; model: string; extractor_version: string;
     status: string; cases_total: number; cases_completed: number; metrics_json: string | null; config_json: string | null;
     notes: string | null; started_at: string; finished_at: string | null; error: string | null; org_slug: string;
@@ -41,7 +41,7 @@ export default async function EvaluationDetailPage(props: { params: Promise<{ id
   if (runOrgId !== user.orgId && !isSystemBenchmark) notFound();
   const metrics = safeJsonParse<Metrics>(run.metrics_json, {});
   const config = safeJsonParse<Record<string, unknown>>(run.config_json, {});
-  const cases = all<{
+  const cases = await all<{
     id: string; case_key: string; document_type: string; expected_json: string; actual_json: string | null;
     metrics_json: string | null; status: string; error: string | null; latency_ms: number | null; evidence_support_rate: number | null;
   }>("SELECT id, case_key, document_type, expected_json, actual_json, metrics_json, status, error, latency_ms, evidence_support_rate FROM evaluation_cases WHERE eval_run_id = ? ORDER BY created_at", id);

@@ -26,20 +26,20 @@ async function login() {
   console.log("login ok");
 }
 
-function cleanupDuplicateTestDocs() {
-  const docs = all<{ id: string; title: string }>("SELECT id, title FROM documents WHERE title = 'inv clean basic' OR title = 'document'");
+async function cleanupDuplicateTestDocs() {
+  const docs = await all<{ id: string; title: string }>("SELECT id, title FROM documents WHERE title = 'inv clean basic' OR title = 'document'");
   for (const d of docs) {
     if (d.id === DOC_ID) continue;
-    run("DELETE FROM documents WHERE id = ?", d.id);
+    await run("DELETE FROM documents WHERE id = ?", d.id);
   }
   console.log("removed", docs.filter((d) => d.id !== DOC_ID).length, "old smoke documents");
 }
 
 async function main() {
   await login();
-  cleanupDuplicateTestDocs();
+  await cleanupDuplicateTestDocs();
 
-  const doc = one<{ id: string; title: string; status: string }>("SELECT id, title, status FROM documents WHERE id = ?", DOC_ID);
+  const doc = await one<{ id: string; title: string; status: string }>("SELECT id, title, status FROM documents WHERE id = ?", DOC_ID);
   if (!doc) throw new Error("target document missing");
   console.log("document", doc.title, doc.status);
 
@@ -54,7 +54,7 @@ async function main() {
   });
   console.log("premature approval", res.status, (await res.json()).error?.message);
 
-  const required = all<{ id: string; field_path: string }>(
+  const required = await all<{ id: string; field_path: string }>(
     "SELECT id, field_path FROM extracted_fields WHERE document_id = ? AND is_required = 1 AND status != 'approved'",
     DOC_ID,
   );
@@ -80,8 +80,8 @@ async function main() {
   const exportCsv = await api(`/api/documents/${DOC_ID}/export?format=csv`);
   console.log("export csv", exportCsv.status, "bytes", (await exportCsv.text()).length);
 
-  const approved = one<{ status: string; approved_at: string | null }>("SELECT status, approved_at FROM documents WHERE id = ?", DOC_ID);
-  const approval = one<{ snapshot_hash: string }>("SELECT snapshot_hash FROM approvals WHERE document_id = ?", DOC_ID);
+  const approved = await one<{ status: string; approved_at: string | null }>("SELECT status, approved_at FROM documents WHERE id = ?", DOC_ID);
+  const approval = await one<{ snapshot_hash: string }>("SELECT snapshot_hash FROM approvals WHERE document_id = ?", DOC_ID);
   console.log("db state", approved, approval?.snapshot_hash.slice(0, 12));
 }
 

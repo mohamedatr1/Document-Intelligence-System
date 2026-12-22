@@ -5,7 +5,7 @@ import { pdfFromPages, scannedPdfFromPages } from "../src/lib/benchmark/generato
 import { ingestDocument } from "../src/lib/ingest/ingest-service";
 import { drainRun } from "../src/lib/pipeline/worker";
 import { terminateOcrWorker } from "../src/lib/documents/ocr";
-import { db } from "../src/lib/db/client";
+import { closeDb } from "../src/lib/db/client";
 
 try {
   assertDemoSeedAllowed();
@@ -25,7 +25,7 @@ console.log("Seeding synthetic demonstration documents (clearly labelled; no rea
 
 for (const key of demoCases) {
   const benchCase = CASES.find((c) => c.key === key) as BenchCase;
-  const exists = one<{ id: string }>(
+  const exists = await one<{ id: string }>(
     "SELECT id FROM documents WHERE org_id = ? AND original_filename LIKE ? AND deleted_at IS NULL LIMIT 1",
     org.id, `SYNTHETIC-${key}%`,
   );
@@ -53,19 +53,19 @@ for (const key of demoCases) {
 }
 
 // Leave one document partially reviewed so the queue/approval gate is visible on first launch.
-const target = one<{ id: string }>("SELECT id FROM documents WHERE org_id = ? AND original_filename LIKE 'SYNTHETIC-inv_german%' LIMIT 1", org.id);
+const target = await one<{ id: string }>("SELECT id FROM documents WHERE org_id = ? AND original_filename LIKE 'SYNTHETIC-inv_german%' LIMIT 1", org.id);
 if (target) {
-  const field = one<{ id: string }>(
+  const field = await one<{ id: string }>(
     "SELECT f.id FROM extracted_fields f JOIN pipeline_runs r ON r.id = f.pipeline_run_id WHERE f.document_id = ? AND f.field_path = 'supplier_name' AND f.status != 'approved' LIMIT 1",
     target.id,
   );
   if (field) {
-    const already = one<{ c: number }>("SELECT COUNT(*) c FROM review_decisions WHERE field_id = ? AND action = 'approve_field'", field.id);
+    const already = await one<{ c: number }>("SELECT COUNT(*) c FROM review_decisions WHERE field_id = ? AND action = 'approve_field'", field.id);
     if (!already?.c) {
       const now = new Date().toISOString();
-      const doc = one<{ current_version_id: string }>("SELECT current_version_id FROM documents WHERE id = ?", target.id)!;
-      run("UPDATE extracted_fields SET status='approved', updated_at=? WHERE id=?", now, field.id);
-      run(
+      const doc = (await one<{ current_version_id: string }>("SELECT current_version_id FROM documents WHERE id = ?", target.id))!;
+      await run("UPDATE extracted_fields SET status='approved', updated_at=? WHERE id=?", now, field.id);
+      await run(
         `INSERT INTO review_decisions (id, org_id, document_id, document_version_id, field_id, reviewer_id, action, old_value, new_value, reason, created_at)
          VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
         `rev_demo_${Date.now()}`, org.id, target.id, doc.current_version_id, field.id, reviewer.id, "approve_field",
@@ -77,5 +77,5 @@ if (target) {
 
 console.log("\nDemo data ready. Sign in as reviewer@northwind.test (password Demo-Passw0rd!2026).");
 await terminateOcrWorker();
-db.close();
+await closeDb();
 process.exit(0);

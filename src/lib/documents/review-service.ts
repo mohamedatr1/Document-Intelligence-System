@@ -12,6 +12,7 @@ import type { AuthUser } from "../auth/session";
 import { roleAtLeast } from "../auth/session";
 import { loadPages } from "../pipeline/stages";
 import { enqueuePipelineRun, cancelPipelineRun } from "../pipeline/queue";
+import { publishJob } from "../pipeline/queue-transport";
 import {
   fieldById, getDocumentRow, latestCorrections, latestRun, listDecisions, listEvidence, listFields, listPages,
   listValidations, resolveFields, type DecisionRow, type FieldRow, type ValidationRow,
@@ -49,15 +50,15 @@ export function verifyApprovalSignature(snapshotHash: string, signature: string 
   return diff === 0;
 }
 
-function currentResolved(orgId: string, docId: string) {
-  const doc = getDocumentRow(orgId, docId);
+async function currentResolved(orgId: string, docId: string) {
+  const doc = await getDocumentRow(orgId, docId);
   if (!doc) throw errors.notFound("Document not found");
-  const run = latestRun(orgId, docId);
+  const run = await latestRun(orgId, docId);
   if (!run) throw errors.conflict("Document has no pipeline run");
-  const fields = listFields(run.id);
-  const corrections = latestCorrections(doc.current_version_id!);
-  const validations = listValidations(run.id);
-  const resolved = resolveFields(fields, listEvidence(fields.map((f) => f.id)), corrections, validations);
+  const fields = await listFields(run.id);
+  const corrections = await latestCorrections(doc.current_version_id!);
+  const validations = await listValidations(run.id);
+  const resolved = resolveFields(fields, await listEvidence(fields.map((f) => f.id)), corrections, validations);
   return { doc, run, fields, resolved, validations };
 }
 
@@ -85,16 +86,16 @@ function parseCorrectedValue(dataType: string, raw: string): { value: unknown; d
   return { value: parsed.value, display: parsed.value };
 }
 
-export function recomputeValidation(orgId: string, docId: string): { errors: number; warnings: number; issues: number } {
-  const doc = getDocumentRow(orgId, docId);
+export async function recomputeValidation(orgId: string, docId: string): Promise<{ errors: number; warnings: number; issues: number }> {
+  const doc = await getDocumentRow(orgId, docId);
   if (!doc || !doc.current_version_id) throw errors.notFound("Document not found");
-  const run = latestRun(orgId, docId);
+  const run = await latestRun(orgId, docId);
   if (!run) throw errors.conflict("Document has no pipeline run");
 
-  const fields = listFields(run.id);
-  const corrections = latestCorrections(doc.current_version_id);
+  const fields = await listFields(run.id);
+  const corrections = await latestCorrections(doc.current_version_id);
   const resolved = resolveFields(fields, new Map(), corrections, []);
-  const pages = loadPages(doc.current_version_id);
+  const pages = await loadPages(doc.current_version_id);
   const schema = run.schema_key ? getSchema(run.schema_key) ?? null : null;
 
   const snapshots: FieldSnapshot[] = resolved.map((f) => ({
@@ -110,7 +111,7 @@ export function recomputeValidation(orgId: string, docId: string): { errors: num
   }));
 
   const duplicate = schema?.documentType === "invoice"
-    ? findDuplicateInvoiceForReview(orgId, doc.id, snapshots)
+    ? await findDuplicateInvoiceForReview(orgId, doc.id, snapshots)
     : null;
 
   const ruleInput = {
@@ -125,10 +126,10 @@ export function recomputeValidation(orgId: string, docId: string): { errors: num
   const failedCodes = new Set(issues.filter((i) => !i.passed).map((i) => i.ruleCode));
   const passed = passedChecks(ruleInput).filter((p) => !failedCodes.has(p.ruleCode));
 
-  withTransaction(() => {
-    sqlRun("DELETE FROM validation_results WHERE pipeline_run_id = ?", run.id);
+  await withTransaction(async () => {
+    await sqlRun("DELETE FROM validation_results WHERE pipeline_run_id = ?", run.id);
     for (const issue of [...issues, ...passed]) {
-      sqlRun(
+      await sqlRun(
         `INSERT INTO validation_results (id, org_id, document_id, document_version_id, pipeline_run_id, rule_code, severity, field_path, message, passed, details_json, created_at)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
         newId("val"), orgId, doc.id, doc.current_version_id, run.id, issue.ruleCode, issue.severity,
@@ -138,7 +139,7 @@ export function recomputeValidation(orgId: string, docId: string): { errors: num
     }
     const flagged = new Set(issues.filter((i) => !i.passed && i.severity === "error" && i.fieldPath).map((i) => i.fieldPath));
     for (const path of flagged) {
-      sqlRun(
+      await sqlRun(
         "UPDATE extracted_fields SET status='needs_review', updated_at=? WHERE pipeline_run_id=? AND field_path=? AND status='approved'",
         nowIso(), run.id, path,
       );
@@ -146,7 +147,7 @@ export function recomputeValidation(orgId: string, docId: string): { errors: num
   });
 
   const failed = issues.filter((i) => !i.passed);
-  recordMetric(orgId, "review.revalidated", failed.length, "rule");
+  await recordMetric(orgId, "review.revalidated", failed.length, "rule");
   return {
     errors: failed.filter((i) => i.severity === "error").length,
     warnings: failed.filter((i) => i.severity === "warning").length,
@@ -154,23 +155,23 @@ export function recomputeValidation(orgId: string, docId: string): { errors: num
   };
 }
 
-function findDuplicateInvoiceForReview(orgId: string, documentId: string, fields: FieldSnapshot[]) {
+async function findDuplicateInvoiceForReview(orgId: string, documentId: string, fields: FieldSnapshot[]) {
   const number = fields.find((f) => f.path === "invoice_number" && f.normalizedValue);
   if (!number) return null;
   const supplier = fields.find((f) => f.path === "supplier_name" && f.normalizedValue);
-  const rows = all<{ id: string; title: string }>(
+  const rows = await all<{ id: string; title: string }>(
     `SELECT DISTINCT d.id, d.title FROM extracted_fields f JOIN documents d ON d.id = f.document_id
      WHERE f.org_id = ? AND f.field_path = 'invoice_number' AND f.document_id <> ? AND d.deleted_at IS NULL
        AND f.pipeline_run_id = (SELECT id FROM pipeline_runs p WHERE p.document_id = d.id ORDER BY p.created_at DESC LIMIT 1)
        AND lower(f.normalized_text) = lower(?)
-       AND (? IS NULL OR EXISTS (SELECT 1 FROM extracted_fields s WHERE s.document_id = f.document_id AND s.pipeline_run_id = f.pipeline_run_id AND s.field_path='supplier_name' AND lower(s.normalized_text)=lower(?)))
+       AND (CAST(? AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM extracted_fields s WHERE s.document_id = f.document_id AND s.pipeline_run_id = f.pipeline_run_id AND s.field_path='supplier_name' AND lower(s.normalized_text)=lower(?)))
      LIMIT 1`,
     orgId, documentId, String(number.normalizedValue), supplier ? String(supplier.normalizedValue) : null, supplier ? String(supplier.normalizedValue) : "",
   );
   return rows[0] ? { documentId: rows[0].id, title: rows[0].title } : null;
 }
 
-export function applyFieldDecision(input: {
+export async function applyFieldDecision(input: {
   orgId: string;
   user: AuthUser;
   fieldId: string;
@@ -179,15 +180,15 @@ export function applyFieldDecision(input: {
   reason?: string;
 }) {
   requireReviewer(input.user);
-  const field = fieldById(input.orgId, input.fieldId);
+  const field = await fieldById(input.orgId, input.fieldId);
   if (!field) throw errors.notFound("Field not found");
-  const doc = getDocumentRow(input.orgId, field.document_id);
+  const doc = await getDocumentRow(input.orgId, field.document_id);
   if (!doc) throw errors.notFound("Document not found");
   if (doc.deleted_at) throw errors.conflict("Document is deleted");
   if (doc.status === "approved") throw errors.conflict("Document is already approved; reopen review before changing fields");
   if (doc.current_version_id !== field.document_version_id) throw errors.conflict("Field belongs to an older document version");
 
-  const current = currentResolved(input.orgId, doc.id);
+  const current = await currentResolved(input.orgId, doc.id);
   const target = current.resolved.find((f) => f.id === input.fieldId);
   if (!target) throw errors.notFound("Field not found in the current run");
   const now = nowIso();
@@ -196,17 +197,17 @@ export function applyFieldDecision(input: {
     if (!input.value) throw errors.validation("A corrected value is required");
     const parsed = parseCorrectedValue(field.data_type, input.value);
     if (!input.reason || input.reason.trim().length < 3) throw errors.validation("A short reason is required when correcting a value");
-    withTransaction(() => {
-      sqlRun(
+    await withTransaction(async () => {
+      await sqlRun(
         `INSERT INTO review_decisions (id, org_id, document_id, document_version_id, field_id, reviewer_id, action, old_value, new_value, reason, created_at)
          VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
         newId("rev"), input.orgId, doc.id, doc.current_version_id, field.id, input.user.id, "correct_field",
         JSON.stringify(target.currentValue), JSON.stringify(parsed.value), input.reason!.trim().slice(0, 500), now,
       );
-      sqlRun("UPDATE extracted_fields SET status='needs_review', validation_status=?, updated_at=? WHERE id=?", parsed.value === null ? "invalid" : "valid", now, field.id);
+      await sqlRun("UPDATE extracted_fields SET status='needs_review', validation_status=?, updated_at=? WHERE id=?", parsed.value === null ? "invalid" : "valid", now, field.id);
     });
-    recomputeValidation(input.orgId, doc.id);
-    recordAudit({
+    await recomputeValidation(input.orgId, doc.id);
+    await recordAudit({
       orgId: input.orgId,
       actor: { type: "user", id: input.user.id },
       action: "field.corrected",
@@ -214,7 +215,7 @@ export function applyFieldDecision(input: {
       entityId: field.id,
       metadata: { documentId: doc.id, path: field.field_path, originalHash: auditHash(target.currentValue), correctedHash: auditHash(parsed.value), reasonLength: auditNoteLength(input.reason) },
     });
-    recordMetric(input.orgId, "review.correction", 1, "field");
+    await recordMetric(input.orgId, "review.correction", 1, "field");
     return { ok: true, status: "needs_review" };
   }
 
@@ -232,17 +233,17 @@ export function applyFieldDecision(input: {
     if (!target.corrected && target.evidence_status === "weak" && !input.reason) {
       throw errors.validation("Evidence for this field is weak; provide a review note to acknowledge it before approving");
     }
-    withTransaction(() => {
-      sqlRun("UPDATE extracted_fields SET status='approved', updated_at=? WHERE id=?", now, field.id);
-      sqlRun(
+    await withTransaction(async () => {
+      await sqlRun("UPDATE extracted_fields SET status='approved', updated_at=? WHERE id=?", now, field.id);
+      await sqlRun(
         `INSERT INTO review_decisions (id, org_id, document_id, document_version_id, field_id, reviewer_id, action, old_value, new_value, reason, created_at)
          VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
         newId("rev"), input.orgId, doc.id, doc.current_version_id, field.id, input.user.id, "approve_field",
         target.currentText, target.currentText, input.reason?.trim().slice(0, 500) ?? null, now,
       );
     });
-    recomputeValidation(input.orgId, doc.id);
-    recordAudit({
+    await recomputeValidation(input.orgId, doc.id);
+    await recordAudit({
       orgId: input.orgId,
       actor: { type: "user", id: input.user.id },
       action: "field.approved",
@@ -253,17 +254,17 @@ export function applyFieldDecision(input: {
     return { ok: true, status: "approved" };
   }
 
-  withTransaction(() => {
-    sqlRun("UPDATE extracted_fields SET status='rejected', updated_at=? WHERE id=?", now, field.id);
-    sqlRun(
+  await withTransaction(async () => {
+    await sqlRun("UPDATE extracted_fields SET status='rejected', updated_at=? WHERE id=?", now, field.id);
+    await sqlRun(
       `INSERT INTO review_decisions (id, org_id, document_id, document_version_id, field_id, reviewer_id, action, old_value, new_value, reason, created_at)
        VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       newId("rev"), input.orgId, doc.id, doc.current_version_id, field.id, input.user.id, "reject_field",
       target.currentText, null, input.reason?.trim().slice(0, 500) ?? null, now,
     );
   });
-  recomputeValidation(input.orgId, doc.id);
-  recordAudit({
+  await recomputeValidation(input.orgId, doc.id);
+  await recordAudit({
     orgId: input.orgId,
     actor: { type: "user", id: input.user.id },
     action: "field.rejected",
@@ -283,12 +284,12 @@ export type ApprovalReadiness = {
   openErrors: number;
 };
 
-export function approvalReadiness(orgId: string, docId: string): ApprovalReadiness {
-  const doc = getDocumentRow(orgId, docId);
+export async function approvalReadiness(orgId: string, docId: string): Promise<ApprovalReadiness> {
+  const doc = await getDocumentRow(orgId, docId);
   if (!doc) throw errors.notFound("Document not found");
-  const run = latestRun(orgId, docId);
+  const run = await latestRun(orgId, docId);
   if (!run) return { ready: false, blockers: ["No pipeline run"], warnings: [], requiredTotal: 0, requiredApproved: 0, openErrors: 0 };
-  const { resolved, validations } = currentResolved(orgId, docId);
+  const { resolved, validations } = await currentResolved(orgId, docId);
   const blockers: string[] = [];
   const warnings: string[] = [];
 
@@ -322,27 +323,27 @@ export function approvalReadiness(orgId: string, docId: string): ApprovalReadine
   };
 }
 
-export function approveDocument(input: { orgId: string; user: AuthUser; docId: string; note?: string }) {
+export async function approveDocument(input: { orgId: string; user: AuthUser; docId: string; note?: string }) {
   requireReviewer(input.user);
-  const doc = getDocumentRow(input.orgId, input.docId);
+  const doc = await getDocumentRow(input.orgId, input.docId);
   if (!doc) throw errors.notFound("Document not found");
   if (doc.status === "approved") throw errors.conflict("Document is already approved");
-  const readiness = approvalReadiness(input.orgId, input.docId);
+  const readiness = await approvalReadiness(input.orgId, input.docId);
   if (!readiness.ready) throw errors.validation("Document is not ready for approval", { blockers: readiness.blockers });
 
   const approvalId = newId("apr");
   const now = nowIso();
 
-  const approved = withTransaction(() => {
-    const freshDoc = getDocumentRow(input.orgId, input.docId);
+  const approved = await withTransaction(async () => {
+    const freshDoc = await getDocumentRow(input.orgId, input.docId);
     if (!freshDoc) throw errors.notFound("Document not found");
     if (freshDoc.status === "approved") throw errors.conflict("Document is already approved");
 
     // Re-check inside the write transaction so a concurrent field rejection cannot be approved.
-    const freshReadiness = approvalReadiness(input.orgId, input.docId);
+    const freshReadiness = await approvalReadiness(input.orgId, input.docId);
     if (!freshReadiness.ready) throw errors.validation("Document is not ready for approval", { blockers: freshReadiness.blockers });
 
-    const { run, resolved, validations } = currentResolved(input.orgId, input.docId);
+    const { run, resolved, validations } = await currentResolved(input.orgId, input.docId);
     const snapshot = {
       documentId: freshDoc.id,
       versionId: freshDoc.current_version_id,
@@ -365,19 +366,19 @@ export function approveDocument(input: { orgId: string; user: AuthUser; docId: s
     const hash = sha256Hex(JSON.stringify(snapshot));
     const signature = signSnapshot(hash);
 
-    const updated = sqlRun(
+    const updated = await sqlRun(
       "UPDATE documents SET status='approved', approved_at=?, approved_by=?, updated_at=? WHERE id=? AND org_id=? AND status<>'approved' AND deleted_at IS NULL",
       now, input.user.id, now, freshDoc.id, input.orgId,
     );
     if (!updated.changes) throw errors.conflict("Document is already approved");
 
-    sqlRun(
+    await sqlRun(
       `INSERT INTO approvals (id, org_id, document_id, document_version_id, pipeline_run_id, approved_by, approved_at, note, snapshot_json, snapshot_hash, signature)
        VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       approvalId, input.orgId, freshDoc.id, freshDoc.current_version_id, run.id, input.user.id, now,
       input.note?.slice(0, 1000) ?? null, JSON.stringify(snapshot), hash, signature || null,
     );
-    sqlRun(
+    await sqlRun(
       `INSERT INTO review_decisions (id, org_id, document_id, document_version_id, reviewer_id, action, old_value, new_value, reason, created_at)
        VALUES (?,?,?,?,?,?,?,?,?,?)`,
       newId("rev"), input.orgId, freshDoc.id, freshDoc.current_version_id, input.user.id, "approve_document", freshDoc.status, "approved", input.note ?? null, now,
@@ -385,7 +386,7 @@ export function approveDocument(input: { orgId: string; user: AuthUser; docId: s
     return { approvalId, snapshotHash: hash, signature, runId: run.id, versionId: freshDoc.current_version_id, fieldCount: resolved.length };
   });
 
-  recordAudit({
+  await recordAudit({
     orgId: input.orgId,
     actor: { type: "user", id: input.user.id },
     action: "document.approved",
@@ -393,29 +394,29 @@ export function approveDocument(input: { orgId: string; user: AuthUser; docId: s
     entityId: doc.id,
     metadata: { approvalId, snapshotHash: approved.snapshotHash, versionId: approved.versionId, runId: approved.runId, fields: approved.fieldCount },
   });
-  recordMetric(input.orgId, "review.approved_document", 1, "document");
+  await recordMetric(input.orgId, "review.approved_document", 1, "document");
   return { ok: true, approvalId, snapshotHash: approved.snapshotHash, signature: approved.signature };
 }
 
-export function requestChanges(input: { orgId: string; user: AuthUser; docId: string; note: string; action?: "request_changes" | "reject_document" }) {
+export async function requestChanges(input: { orgId: string; user: AuthUser; docId: string; note: string; action?: "request_changes" | "reject_document" }) {
   requireReviewer(input.user);
-  const doc = getDocumentRow(input.orgId, input.docId);
+  const doc = await getDocumentRow(input.orgId, input.docId);
   if (!doc) throw errors.notFound("Document not found");
   if (doc.deleted_at) throw errors.conflict("Document is deleted");
   if (doc.status === "approved") throw errors.conflict("Document is already approved; reopen review before requesting changes or rejecting it");
   if (!input.note.trim()) throw errors.validation("A note is required");
   const action = input.action ?? "request_changes";
   const now = nowIso();
-  withTransaction(() => {
-    sqlRun(
+  await withTransaction(async () => {
+    await sqlRun(
       `INSERT INTO review_decisions (id, org_id, document_id, document_version_id, reviewer_id, action, old_value, new_value, reason, created_at)
        VALUES (?,?,?,?,?,?,?,?,?,?)`,
       newId("rev"), input.orgId, doc.id, doc.current_version_id, input.user.id, action, doc.status,
       action === "reject_document" ? "reviewed" : "needs_review", input.note.slice(0, 1000), now,
     );
-    sqlRun("UPDATE documents SET status=?, updated_at=? WHERE id=?", action === "reject_document" ? "reviewed" : "needs_review", now, doc.id);
+    await sqlRun("UPDATE documents SET status=?, updated_at=? WHERE id=?", action === "reject_document" ? "reviewed" : "needs_review", now, doc.id);
   });
-  recordAudit({
+  await recordAudit({
     orgId: input.orgId,
     actor: { type: "user", id: input.user.id },
     action: action === "reject_document" ? "document.rejected" : "document.changes_requested",
@@ -428,27 +429,28 @@ export function requestChanges(input: { orgId: string; user: AuthUser; docId: st
 
 export type Actor = { id: string; type: "user" | "api_key" | "system"; role?: AuthUser["role"] };
 
-export function reprocessDocument(input: { orgId: string; actor: Actor; docId: string; providerKey?: string; category?: string | null }) {
+export async function reprocessDocument(input: { orgId: string; actor: Actor; docId: string; providerKey?: string; category?: string | null }) {
   if (input.actor.type === "user" && input.actor.role && !roleAtLeast(input.actor.role, "reviewer")) {
     throw errors.forbidden("Reviewer role required");
   }
-  const doc = getDocumentRow(input.orgId, input.docId);
+  const doc = await getDocumentRow(input.orgId, input.docId);
   if (!doc) throw errors.notFound("Document not found");
   if (doc.deleted_at) throw errors.conflict("Document is deleted");
   if (!doc.current_version_id) throw errors.conflict("Document has no current version");
-  const previous = latestRun(input.orgId, doc.id);
+  const previous = await latestRun(input.orgId, doc.id);
   if (previous && ["queued", "running"].includes(previous.status)) throw errors.conflict("A run is already active; cancel it before reprocessing");
 
   const allowed = ["invoice", "receipt", "purchase_order", "contract", "registration_form", "generic"];
   if (input.category && !allowed.includes(input.category)) throw errors.validation("Unknown category");
   if (input.providerKey && !["heuristic", "openai", "opencode-go"].includes(input.providerKey)) throw errors.validation("Unknown extraction provider");
-  const latestVersion = listPages(doc.current_version_id);
+  const latestVersion = await listPages(doc.current_version_id);
   if (!latestVersion.length) throw errors.conflict("Document has not been inspected yet; re-ingest the file");
 
-  const queued = withTransaction(() => {
+  const queued = await withTransaction(async () => {
     // Reprocessing a previously approved version invalidates that approval; the decision is auditable.
-    sqlRun("UPDATE approvals SET revoked_at = ?, revoked_by = ? WHERE document_version_id = ? AND revoked_at IS NULL", nowIso(), input.actor.id, doc.current_version_id);
-    sqlRun("UPDATE documents SET status='processing', category=COALESCE(?, category), approved_at=NULL, approved_by=NULL, updated_at=? WHERE id=?", input.category ?? null, nowIso(), doc.id);
+    await sqlRun("UPDATE approvals SET revoked_at = ?, revoked_by = ? WHERE document_version_id = ? AND revoked_at IS NULL", nowIso(), input.actor.id, doc.current_version_id);
+    await sqlRun("UPDATE documents SET status='processing', category=COALESCE(?, category), approved_at=NULL, approved_by=NULL, updated_at=? WHERE id=?", input.category ?? null, nowIso(), doc.id);
+    await sqlRun("UPDATE extracted_fields SET status='superseded', updated_at=? WHERE document_version_id=? AND status IN ('extracted','needs_review')", nowIso(), doc.current_version_id);
     return enqueuePipelineRun({
       orgId: input.orgId,
       documentId: doc.id,
@@ -459,12 +461,9 @@ export function reprocessDocument(input: { orgId: string; actor: Actor; docId: s
       attemptOfRunId: previous?.id ?? null,
     });
   });
+  await publishJob(queued.jobId, { idempotencyKey: queued.jobId });
 
-  withTransaction(() => {
-    sqlRun("UPDATE extracted_fields SET status='superseded', updated_at=? WHERE document_version_id=? AND status IN ('extracted','needs_review')", nowIso(), doc.current_version_id);
-  });
-
-  recordAudit({
+  await recordAudit({
     orgId: input.orgId,
     actor: { type: input.actor.type === "system" ? "system" : input.actor.type, id: input.actor.type === "system" ? null : input.actor.id },
     action: "document.reprocessed",
@@ -475,29 +474,29 @@ export function reprocessDocument(input: { orgId: string; actor: Actor; docId: s
   return { ok: true, runId: queued.runId };
 }
 
-export function cancelRun(orgId: string, user: AuthUser, runId: string) {
+export async function cancelRun(orgId: string, user: AuthUser, runId: string) {
   requireReviewer(user);
-  const result = cancelPipelineRun(orgId, runId, user.id);
-  recordAudit({ orgId, actor: { type: "user", id: user.id }, action: "run.cancel_requested", entityType: "pipeline_run", entityId: runId, metadata: result });
+  const result = await cancelPipelineRun(orgId, runId, user.id);
+  await recordAudit({ orgId, actor: { type: "user", id: user.id }, action: "run.cancel_requested", entityType: "pipeline_run", entityId: runId, metadata: result });
   return result;
 }
 
-export function reopenDocument(input: { orgId: string; user: AuthUser; docId: string; note?: string }) {
+export async function reopenDocument(input: { orgId: string; user: AuthUser; docId: string; note?: string }) {
   requireReviewer(input.user);
-  const doc = getDocumentRow(input.orgId, input.docId);
+  const doc = await getDocumentRow(input.orgId, input.docId);
   if (!doc) throw errors.notFound("Document not found");
   if (doc.status !== "approved") throw errors.conflict("Only approved documents can be reopened");
   const now = nowIso();
-  withTransaction(() => {
-    sqlRun("UPDATE approvals SET revoked_at = ?, revoked_by = ? WHERE document_id = ? AND revoked_at IS NULL", now, input.user.id, doc.id);
-    sqlRun("UPDATE documents SET status='needs_review', approved_at=NULL, approved_by=NULL, updated_at=? WHERE id=?", now, doc.id);
-    sqlRun(
+  await withTransaction(async () => {
+    await sqlRun("UPDATE approvals SET revoked_at = ?, revoked_by = ? WHERE document_id = ? AND revoked_at IS NULL", now, input.user.id, doc.id);
+    await sqlRun("UPDATE documents SET status='needs_review', approved_at=NULL, approved_by=NULL, updated_at=? WHERE id=?", now, doc.id);
+    await sqlRun(
       `INSERT INTO review_decisions (id, org_id, document_id, document_version_id, reviewer_id, action, old_value, new_value, reason, created_at)
        VALUES (?,?,?,?,?,?,?,?,?,?)`,
       newId("rev"), input.orgId, doc.id, doc.current_version_id, input.user.id, "reopen", "approved", "needs_review", input.note?.slice(0, 1000) ?? null, now,
     );
   });
-  recordAudit({
+  await recordAudit({
     orgId: input.orgId,
     actor: { type: "user", id: input.user.id },
     action: "document.reopened",
@@ -508,19 +507,19 @@ export function reopenDocument(input: { orgId: string; user: AuthUser; docId: st
   return { ok: true };
 }
 
-export function addDocumentNote(input: { orgId: string; user: AuthUser; docId: string; note: string }) {
+export async function addDocumentNote(input: { orgId: string; user: AuthUser; docId: string; note: string }) {
   requireReviewer(input.user);
-  const doc = getDocumentRow(input.orgId, input.docId);
+  const doc = await getDocumentRow(input.orgId, input.docId);
   if (!doc || !doc.current_version_id) throw errors.notFound("Document not found");
   const now = nowIso();
-  withTransaction(() => {
-    sqlRun(
+  await withTransaction(async () => {
+    await sqlRun(
       `INSERT INTO review_decisions (id, org_id, document_id, document_version_id, reviewer_id, action, old_value, new_value, reason, created_at)
        VALUES (?,?,?,?,?,?,?,?,?,?)`,
       newId("rev"), input.orgId, doc.id, doc.current_version_id, input.user.id, "note", null, null, input.note.slice(0, 1000), now,
     );
   });
-  recordAudit({
+  await recordAudit({
     orgId: input.orgId,
     actor: { type: "user", id: input.user.id },
     action: "document.note_added",
@@ -531,21 +530,21 @@ export function addDocumentNote(input: { orgId: string; user: AuthUser; docId: s
   return { ok: true };
 }
 
-export function softDeleteDocument(orgId: string, user: AuthUser, docId: string) {
+export async function softDeleteDocument(orgId: string, user: AuthUser, docId: string) {
   if (!roleAtLeast(user.role, "admin")) throw errors.forbidden("Admin role required");
-  const doc = getDocumentRow(orgId, docId);
+  const doc = await getDocumentRow(orgId, docId);
   if (!doc) throw errors.notFound("Document not found");
   const now = nowIso();
-  withTransaction(() => {
-    sqlRun("UPDATE documents SET deleted_at=?, status='deleted', updated_at=? WHERE id=?", now, now, docId);
-    sqlRun("UPDATE jobs SET status='canceled', updated_at=? WHERE org_id=? AND pipeline_run_id IN (SELECT id FROM pipeline_runs WHERE document_id=?) AND status='pending'", now, orgId, docId);
-    sqlRun("UPDATE pipeline_runs SET status='canceled', updated_at=? WHERE document_id=? AND status IN ('queued','running')", now, docId);
+  await withTransaction(async () => {
+    await sqlRun("UPDATE documents SET deleted_at=?, status='deleted', updated_at=? WHERE id=?", now, now, docId);
+    await sqlRun("UPDATE jobs SET status='canceled', updated_at=? WHERE org_id=? AND pipeline_run_id IN (SELECT id FROM pipeline_runs WHERE document_id=?) AND status='pending'", now, orgId, docId);
+    await sqlRun("UPDATE pipeline_runs SET status='canceled', updated_at=? WHERE document_id=? AND status IN ('queued','running')", now, docId);
   });
-  recordAudit({ orgId, actor: { type: "user", id: user.id }, action: "document.deleted", entityType: "document", entityId: docId, metadata: { soft: true } });
+  await recordAudit({ orgId, actor: { type: "user", id: user.id }, action: "document.deleted", entityType: "document", entityId: docId, metadata: { soft: true } });
   return { ok: true };
 }
 
-export function listDocumentDecisions(orgId: string, docId: string, versionId: string): DecisionRow[] {
+export async function listDocumentDecisions(orgId: string, docId: string, versionId: string): Promise<DecisionRow[]> {
   void docId;
   return listDecisions(orgId, versionId);
 }

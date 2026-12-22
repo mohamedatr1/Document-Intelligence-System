@@ -1,11 +1,12 @@
 import { config } from "../config";
-import { all, db, one, run, withTransaction } from "../db/client";
+import { all, ensureDatabaseReady as ensureReady, one, run, withTransaction } from "../db/client";
 import { errors } from "../errors";
 import { recordAudit } from "../observability/audit";
 import { log } from "../observability/logging";
 import { recordMetric } from "../observability/metrics";
 import { isoPlusMs, newId, nowIso, safeJsonParse } from "../util";
 import type { ClassificationResult } from "../classification/classifier";
+import { publishJob } from "./queue-transport";
 
 export const STAGE_ORDER = ["inspect", "classify", "extract", "validate", "finalize"] as const;
 export type Stage = (typeof STAGE_ORDER)[number];
@@ -53,7 +54,7 @@ export type JobRow = {
   cancel_requested: number;
 };
 
-export function enqueuePipelineRun(params: {
+export async function enqueuePipelineRun(params: {
   orgId: string;
   documentId: string;
   documentVersionId: string;
@@ -62,17 +63,17 @@ export function enqueuePipelineRun(params: {
   extractorVersion?: string;
   requestedCategory?: string | null;
   attemptOfRunId?: string | null;
-}): { runId: string; jobId: string } {
+}): Promise<{ runId: string; jobId: string }> {
   const runId = newId("run");
   const jobId = newId("job");
   const now = nowIso();
-  const version = one<{ org_id: string; document_id: string }>(
+  const version = await one<{ org_id: string; document_id: string }>(
     "SELECT org_id, document_id FROM document_versions WHERE id = ?",
     params.documentVersionId,
   );
   if (!version || version.org_id !== params.orgId) throw errors.notFound("Document version not found in this organisation");
 
-  run(
+  await run(
     `INSERT INTO pipeline_runs (id, org_id, document_id, document_version_id, status, stage, provider, extractor_version, requested_category,
       attempt_of_run_id, triggered_by, created_at, updated_at)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -80,7 +81,7 @@ export function enqueuePipelineRun(params: {
     params.providerKey, params.extractorVersion ?? "1.0.0", params.requestedCategory ?? null,
     params.attemptOfRunId ?? null, params.triggeredBy, now, now,
   );
-  run(
+  await run(
     `INSERT INTO jobs (id, org_id, pipeline_run_id, document_version_id, stage, status, attempts, max_attempts, run_after, idempotency_key, created_at, updated_at)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
     jobId, params.orgId, runId, params.documentVersionId, "inspect", "pending", 0,
@@ -89,12 +90,12 @@ export function enqueuePipelineRun(params: {
   return { runId, jobId };
 }
 
-export function getRun(runId: string): RunRow | undefined {
+export async function getRun(runId: string): Promise<RunRow | undefined> {
   return one<RunRow>("SELECT * FROM pipeline_runs WHERE id = ?", runId);
 }
 
-export function getRunForOrg(orgId: string, runId: string): RunRow {
-  const row = one<RunRow>("SELECT * FROM pipeline_runs WHERE id = ? AND org_id = ?", runId, orgId);
+export async function getRunForOrg(orgId: string, runId: string): Promise<RunRow> {
+  const row = await one<RunRow>("SELECT * FROM pipeline_runs WHERE id = ? AND org_id = ?", runId, orgId);
   if (!row) throw errors.notFound("Pipeline run not found");
   return row;
 }
@@ -103,12 +104,13 @@ export function classificationOf(run: RunRow): ClassificationResult | null {
   return safeJsonParse<ClassificationResult | null>(run.classification_json, null);
 }
 
-function insertNextJob(runRow: RunRow, stage: Stage, delayMs = 0): string | null {
+async function insertNextJob(runRow: RunRow, stage: Stage, delayMs = 0): Promise<string | null> {
   const id = newId("job");
   const now = nowIso();
-  const res = run(
-    `INSERT OR IGNORE INTO jobs (id, org_id, pipeline_run_id, document_version_id, stage, status, attempts, max_attempts, run_after, idempotency_key, created_at, updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+  const res = await run(
+    `INSERT INTO jobs (id, org_id, pipeline_run_id, document_version_id, stage, status, attempts, max_attempts, run_after, idempotency_key, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+     ON CONFLICT (idempotency_key) DO NOTHING`,
     id, runRow.org_id, runRow.id, runRow.document_version_id, stage, "pending", 0,
     config.worker.maxAttempts, delayMs ? isoPlusMs(delayMs) : now, `${runRow.id}:${stage}`, now, now,
   );
@@ -123,85 +125,115 @@ export function nextStageAfter(stage: Stage, opts: { skipExtract?: boolean } = {
   return null;
 }
 
-export function claimNextJob(workerId: string): JobRow | null {
-  return withTransaction(() => {
+async function claimCandidate(candidate: JobRow, workerId: string): Promise<JobRow | null> {
+  const now = nowIso();
+  const updated = await run(
+    `UPDATE jobs SET status='leased', worker_id=?, lease_until=?, attempts=attempts+1, started_at=?,
+       updated_at=?, last_error=NULL
+     WHERE id = ? AND status = 'pending'`,
+    workerId, isoPlusMs(config.worker.leaseMs), now, now, candidate.id,
+  );
+  if (!updated.changes) return null;
+  await run(
+    `INSERT INTO job_attempts (id, org_id, job_id, attempt_no, worker_id, status, started_at)
+     VALUES (?,?,?,?,?,?,?)`,
+    newId("att"), candidate.org_id, candidate.id, candidate.attempts + 1, workerId, "running", now,
+  );
+  await run("UPDATE pipeline_runs SET status='running', started_at=COALESCE(started_at, ?), updated_at=? WHERE id = ? AND status='queued'", now, now, candidate.pipeline_run_id);
+  return (await one<JobRow>("SELECT * FROM jobs WHERE id = ?", candidate.id)) ?? null;
+}
+
+export async function claimNextJob(workerId: string): Promise<JobRow | null> {
+  return withTransaction(async () => {
     const now = nowIso();
-    const candidate = one<JobRow>(
+    const candidate = await one<JobRow>(
       `SELECT j.* FROM jobs j
        JOIN pipeline_runs r ON r.id = j.pipeline_run_id
        WHERE j.status = 'pending' AND j.run_after <= ? AND j.cancel_requested = 0
          AND r.status IN ('queued','running')
        ORDER BY j.created_at ASC, CASE j.stage WHEN 'inspect' THEN 0 WHEN 'classify' THEN 1 WHEN 'extract' THEN 2 WHEN 'validate' THEN 3 ELSE 4 END ASC
-       LIMIT 1`,
+       LIMIT 1
+       FOR UPDATE OF j SKIP LOCKED`,
       now,
     );
     if (!candidate) return null;
-    const updated = run(
-      `UPDATE jobs SET status='leased', worker_id=?, lease_until=?, attempts=attempts+1, started_at=?,
-         updated_at=?, last_error=NULL
-       WHERE id = ? AND status = 'pending'`,
-      workerId, isoPlusMs(config.worker.leaseMs), now, now, candidate.id,
-    );
-    if (!updated.changes) return null;
-    run(
-      `INSERT INTO job_attempts (id, org_id, job_id, attempt_no, worker_id, status, started_at)
-       VALUES (?,?,?,?,?,?,?)`,
-      newId("att"), candidate.org_id, candidate.id, candidate.attempts + 1, workerId, "running", now,
-    );
-    run("UPDATE pipeline_runs SET status='running', started_at=COALESCE(started_at, ?), updated_at=? WHERE id = ? AND status='queued'", now, now, candidate.pipeline_run_id);
-    return one<JobRow>("SELECT * FROM jobs WHERE id = ?", candidate.id) ?? null;
+    return claimCandidate(candidate, workerId);
   });
 }
 
-export function heartbeatJob(jobId: string, workerId: string): void {
-  run("UPDATE jobs SET lease_until=? WHERE id=? AND status='leased' AND worker_id=?", isoPlusMs(config.worker.leaseMs), jobId, workerId);
+/** Claim a specific job referenced by a Vercel Queue message. Idempotent if already handled. */
+export async function claimJob(jobId: string, workerId: string): Promise<JobRow | null> {
+  return withTransaction(async () => {
+    const now = nowIso();
+    const candidate = await one<JobRow>(
+      `SELECT j.* FROM jobs j
+       JOIN pipeline_runs r ON r.id = j.pipeline_run_id
+       WHERE j.id = ? AND j.status = 'pending' AND j.run_after <= ? AND j.cancel_requested = 0
+         AND r.status IN ('queued','running')
+       LIMIT 1
+       FOR UPDATE OF j SKIP LOCKED`,
+      jobId, now,
+    );
+    if (!candidate) return null;
+    return claimCandidate(candidate, workerId);
+  });
 }
 
-export function completeJob(job: JobRow, opts: { nextStage: Stage | null; note?: string }): boolean {
+export async function heartbeatJob(jobId: string, workerId: string): Promise<void> {
+  await run("UPDATE jobs SET lease_until=? WHERE id=? AND status='leased' AND worker_id=?", isoPlusMs(config.worker.leaseMs), jobId, workerId);
+}
+
+export async function completeJob(job: JobRow, opts: { nextStage: Stage | null; note?: string }): Promise<boolean> {
   const now = nowIso();
   const workerId = job.worker_id;
   if (!workerId) return false;
+  let nextJobId: string | null = null;
 
-  return withTransaction(() => {
-    const current = one<JobRow>("SELECT * FROM jobs WHERE id = ?", job.id);
-    const runRow = getRun(job.pipeline_run_id);
+  const completed = await withTransaction(async () => {
+    const current = await one<JobRow>("SELECT * FROM jobs WHERE id = ?", job.id);
+    const runRow = await getRun(job.pipeline_run_id);
     if (!current || !runRow || current.status !== "leased" || current.worker_id !== workerId) return false;
 
     const duration = Math.max(0, Date.now() - new Date(current.started_at ?? now).getTime());
     if (runRow.status === "canceled") {
-      run("UPDATE jobs SET status='canceled', finished_at=?, duration_ms=?, lease_until=NULL, updated_at=? WHERE id=? AND status='leased' AND worker_id=?", now, duration, now, job.id, workerId);
+      await run("UPDATE jobs SET status='canceled', finished_at=?, duration_ms=?, lease_until=NULL, updated_at=? WHERE id=? AND status='leased' AND worker_id=?", now, duration, now, job.id, workerId);
       return false;
     }
 
-    const updated = run(
+    const updated = await run(
       `UPDATE jobs SET status='done', finished_at=?, duration_ms=?, lease_until=NULL, updated_at=? WHERE id=? AND status='leased' AND worker_id=?`,
       now, duration, now, job.id, workerId,
     );
     if (!updated.changes) return false;
-    run(
+    await run(
       `UPDATE job_attempts SET status='done', finished_at=?, duration_ms=? WHERE id = (
          SELECT id FROM job_attempts WHERE job_id = ? AND status='running' AND worker_id=? ORDER BY started_at DESC LIMIT 1)`,
       now, duration, job.id, workerId,
     );
     if (!opts.nextStage) {
-      run("UPDATE pipeline_runs SET status='completed', stage=?, finished_at=?, updated_at=?, error=NULL WHERE id=? AND status IN ('queued','running')", job.stage, now, now, runRow.id);
+      await run("UPDATE pipeline_runs SET status='completed', stage=?, finished_at=?, updated_at=?, error=NULL WHERE id=? AND status IN ('queued','running')", job.stage, now, now, runRow.id);
       return true;
     }
-    insertNextJob(runRow, opts.nextStage);
-    run("UPDATE pipeline_runs SET stage=?, updated_at=? WHERE id=? AND status IN ('queued','running')", job.stage, now, runRow.id);
+    nextJobId = await insertNextJob(runRow, opts.nextStage);
+    await run("UPDATE pipeline_runs SET stage=?, updated_at=? WHERE id=? AND status IN ('queued','running')", job.stage, now, runRow.id);
     return true;
   });
+
+  if (completed && nextJobId) {
+    await publishJob(nextJobId, { idempotencyKey: nextJobId });
+  }
+  return completed;
 }
 
-export function failJob(job: JobRow, error: string, opts: { forceDead?: boolean } = {}): "retry" | "dead" | "stale" {
+export async function failJob(job: JobRow, error: string, opts: { forceDead?: boolean } = {}): Promise<"retry" | "dead" | "stale"> {
   const now = nowIso();
   const truncated = error.slice(0, 2000);
   const workerId = job.worker_id;
   if (!workerId) return "stale";
 
-  const result = withTransaction((): { outcome: "retry" | "dead" | "stale"; attempts: number; exhausted: boolean } => {
-    const current = one<JobRow>("SELECT * FROM jobs WHERE id = ?", job.id);
-    const runRow = getRun(job.pipeline_run_id);
+  const result = await withTransaction(async (): Promise<{ outcome: "retry" | "dead" | "stale"; attempts: number; exhausted: boolean }> => {
+    const current = await one<JobRow>("SELECT * FROM jobs WHERE id = ?", job.id);
+    const runRow = await getRun(job.pipeline_run_id);
     if (!current || current.status !== "leased" || current.worker_id !== workerId) {
       return { outcome: "stale", attempts: job.attempts, exhausted: false };
     }
@@ -209,20 +241,20 @@ export function failJob(job: JobRow, error: string, opts: { forceDead?: boolean 
     const exhausted = Boolean(opts.forceDead) || attempts >= current.max_attempts;
     const duration = Math.max(0, Date.now() - new Date(current.started_at ?? now).getTime());
 
-    run(
+    await run(
       "UPDATE job_attempts SET status=?, finished_at=?, duration_ms=?, error=? WHERE id = (SELECT id FROM job_attempts WHERE job_id=? AND status='running' AND worker_id=? ORDER BY started_at DESC LIMIT 1)",
       exhausted ? "failed" : "retry", now, duration, truncated, job.id, workerId,
     );
     if (exhausted) {
-      const updated = run("UPDATE jobs SET status='dead', finished_at=?, duration_ms=?, last_error=?, lease_until=NULL, updated_at=? WHERE id=? AND status='leased' AND worker_id=?", now, duration, truncated, now, job.id, workerId);
+      const updated = await run("UPDATE jobs SET status='dead', finished_at=?, duration_ms=?, last_error=?, lease_until=NULL, updated_at=? WHERE id=? AND status='leased' AND worker_id=?", now, duration, truncated, now, job.id, workerId);
       if (!updated.changes) return { outcome: "stale", attempts, exhausted };
       if (runRow) {
-        run("UPDATE pipeline_runs SET status='failed', error=?, finished_at=?, updated_at=? WHERE id=? AND status IN ('queued','running')", truncated, now, now, runRow.id);
-        run("UPDATE documents SET status='failed', updated_at=? WHERE id=? AND status NOT IN ('approved','deleted')", now, runRow.document_id);
+        await run("UPDATE pipeline_runs SET status='failed', error=?, finished_at=?, updated_at=? WHERE id=? AND status IN ('queued','running')", truncated, now, now, runRow.id);
+        await run("UPDATE documents SET status='failed', updated_at=? WHERE id=? AND status NOT IN ('approved','deleted')", now, runRow.document_id);
       }
     } else {
       const backoff = Math.min(60_000, 1000 * Math.pow(3, attempts));
-      const updated = run(
+      const updated = await run(
         "UPDATE jobs SET status='pending', run_after=?, last_error=?, lease_until=NULL, updated_at=? WHERE id=? AND status='leased' AND worker_id=?",
         isoPlusMs(backoff), truncated, now, job.id, workerId,
       );
@@ -235,68 +267,80 @@ export function failJob(job: JobRow, error: string, opts: { forceDead?: boolean 
     log.warn("job.stale_failure_ignored", { jobId: job.id, stage: job.stage, runId: job.pipeline_run_id });
     return "stale";
   }
-  recordMetric(job.org_id, result.exhausted ? "job.dead" : "job.retry", 1, "job", { stage: job.stage, attempts: result.attempts });
+  await recordMetric(job.org_id, result.exhausted ? "job.dead" : "job.retry", 1, "job", { stage: job.stage, attempts: result.attempts });
   if (result.exhausted) log.error("job.dead", { jobId: job.id, stage: job.stage, runId: job.pipeline_run_id, attempts: result.attempts });
   else log.warn("job.retry", { jobId: job.id, stage: job.stage, attempts: result.attempts });
+  if (result.outcome === "retry") {
+    const updated = await one<{ run_after: string; attempts: number }>("SELECT run_after, attempts FROM jobs WHERE id = ?", job.id);
+    if (updated) {
+      const delaySeconds = Math.max(1, Math.ceil((new Date(updated.run_after).getTime() - Date.now()) / 1000));
+      await publishJob(job.id, { delaySeconds, idempotencyKey: `${job.id}:retry:${updated.attempts}` });
+    }
+  }
   return result.outcome;
 }
 
-export function reclaimExpiredLeases(workerId: string, orgId?: string): number {
+export async function reclaimExpiredLeases(workerId: string, orgId?: string): Promise<number> {
   const now = nowIso();
   const expired = orgId
-    ? all<JobRow>("SELECT * FROM jobs WHERE status='leased' AND org_id=? AND lease_until IS NOT NULL AND lease_until < ?", orgId, now)
-    : all<JobRow>("SELECT * FROM jobs WHERE status='leased' AND lease_until IS NOT NULL AND lease_until < ?", now);
+    ? await all<JobRow>("SELECT * FROM jobs WHERE status='leased' AND org_id=? AND lease_until IS NOT NULL AND lease_until < ?", orgId, now)
+    : await all<JobRow>("SELECT * FROM jobs WHERE status='leased' AND lease_until IS NOT NULL AND lease_until < ?", now);
+  const republish: string[] = [];
   for (const job of expired) {
-    withTransaction(() => {
-      const current = one<JobRow>("SELECT * FROM jobs WHERE id=?", job.id);
+    await withTransaction(async () => {
+      const current = await one<JobRow>("SELECT * FROM jobs WHERE id=?", job.id);
       if (!current || current.status !== "leased") return;
-      const runRow = getRun(current.pipeline_run_id);
-      run(
+      const runRow = await getRun(current.pipeline_run_id);
+      await run(
         "UPDATE job_attempts SET status='failed', finished_at=?, error=? WHERE job_id=? AND status='running'",
         now, "Worker lease expired; the worker is presumed crashed and the stage will be retried", current.id,
       );
       if (current.cancel_requested === 1 || runRow?.status === "canceled") {
-        run("UPDATE jobs SET status='canceled', cancel_requested=1, finished_at=?, last_error=?, lease_until=NULL, worker_id=NULL, updated_at=? WHERE id=? AND status='leased'", now, "Run canceled while the worker lease expired", now, current.id);
+        await run("UPDATE jobs SET status='canceled', cancel_requested=1, finished_at=?, last_error=?, lease_until=NULL, worker_id=NULL, updated_at=? WHERE id=? AND status='leased'", now, "Run canceled while the worker lease expired", now, current.id);
         return;
       }
       if (current.attempts >= current.max_attempts) {
-        run("UPDATE jobs SET status='dead', finished_at=?, last_error=?, lease_until=NULL, worker_id=NULL, updated_at=? WHERE id=? AND status='leased'", now, "Worker lease expired and retry budget is exhausted", now, current.id);
-        run("UPDATE pipeline_runs SET status='failed', error=?, finished_at=?, updated_at=? WHERE id=? AND status IN ('queued','running')", "Worker crash: lease expired", now, now, current.pipeline_run_id);
-        run("UPDATE documents SET status='failed', updated_at=? WHERE id=(SELECT document_id FROM pipeline_runs WHERE id=?) AND status NOT IN ('approved','deleted')", now, current.pipeline_run_id);
+        await run("UPDATE jobs SET status='dead', finished_at=?, last_error=?, lease_until=NULL, worker_id=NULL, updated_at=? WHERE id=? AND status='leased'", now, "Worker lease expired and retry budget is exhausted", now, current.id);
+        await run("UPDATE pipeline_runs SET status='failed', error=?, finished_at=?, updated_at=? WHERE id=? AND status IN ('queued','running')", "Worker crash: lease expired", now, now, current.pipeline_run_id);
+        await run("UPDATE documents SET status='failed', updated_at=? WHERE id=(SELECT document_id FROM pipeline_runs WHERE id=?) AND status NOT IN ('approved','deleted')", now, current.pipeline_run_id);
       } else {
-        run("UPDATE jobs SET status='pending', run_after=?, last_error=?, lease_until=NULL, worker_id=NULL, updated_at=? WHERE id=? AND status='leased'", now, "Lease expired; reclaimed for retry", now, current.id);
-        run("UPDATE pipeline_runs SET updated_at=?, error=? WHERE id=? AND status IN ('queued','running')", now, "Recovered from worker crash", current.pipeline_run_id);
+        await run("UPDATE jobs SET status='pending', run_after=?, last_error=?, lease_until=NULL, worker_id=NULL, updated_at=? WHERE id=? AND status='leased'", now, "Lease expired; reclaimed for retry", now, current.id);
+        await run("UPDATE pipeline_runs SET updated_at=?, error=? WHERE id=? AND status IN ('queued','running')", now, "Recovered from worker crash", current.pipeline_run_id);
+        republish.push(current.id);
       }
     });
+  }
+  for (const jobId of republish) {
+    await publishJob(jobId, { idempotencyKey: `${jobId}:reclaim:${Date.now()}` });
   }
   if (expired.length) log.warn("queue.leases_reclaimed", { workerId, count: expired.length, orgId: orgId ?? "all" });
   return expired.length;
 }
 
-export function cancelPipelineRun(orgId: string, runId: string, actorId: string): { canceledJobs: number } {
-  const runRow = one<RunRow>("SELECT * FROM pipeline_runs WHERE id = ? AND org_id = ?", runId, orgId);
+export async function cancelPipelineRun(orgId: string, runId: string, actorId: string): Promise<{ canceledJobs: number }> {
+  const runRow = await one<RunRow>("SELECT * FROM pipeline_runs WHERE id = ? AND org_id = ?", runId, orgId);
   if (!runRow) throw errors.notFound("Pipeline run not found");
   if (runRow.status === "completed" || runRow.status === "failed") {
     throw errors.conflict(`Run is already ${runRow.status}`);
   }
   const now = nowIso();
-  const res = run(
+  const res = await run(
     "UPDATE jobs SET status='canceled', cancel_requested=1, updated_at=?, finished_at=? WHERE pipeline_run_id=? AND status IN ('pending')",
     now, now, runId,
   );
-  run("UPDATE jobs SET cancel_requested=1, updated_at=? WHERE pipeline_run_id=? AND status='leased'", now, runId);
-  run("UPDATE pipeline_runs SET status='canceled', finished_at=?, updated_at=? WHERE id=?", now, now, runId);
-  run("UPDATE documents SET status='uploaded', updated_at=? WHERE id=? AND status='processing'", now, runRow.document_id);
-  recordAudit({ orgId, actor: { type: "user", id: actorId }, action: "run.canceled", entityType: "pipeline_run", entityId: runId, metadata: { canceledJobs: res.changes } });
+  await run("UPDATE jobs SET cancel_requested=1, updated_at=? WHERE pipeline_run_id=? AND status='leased'", now, runId);
+  await run("UPDATE pipeline_runs SET status='canceled', finished_at=?, updated_at=? WHERE id=?", now, now, runId);
+  await run("UPDATE documents SET status='uploaded', updated_at=? WHERE id=? AND status='processing'", now, runRow.document_id);
+  await recordAudit({ orgId, actor: { type: "user", id: actorId }, action: "run.canceled", entityType: "pipeline_run", entityId: runId, metadata: { canceledJobs: res.changes } });
   return { canceledJobs: res.changes };
 }
 
-export function isRunCanceled(runId: string): boolean {
-  const row = one<{ status: string }>("SELECT status FROM pipeline_runs WHERE id = ?", runId);
+export async function isRunCanceled(runId: string): Promise<boolean> {
+  const row = await one<{ status: string }>("SELECT status FROM pipeline_runs WHERE id = ?", runId);
   return row?.status === "canceled";
 }
 
-export function runHistoryForVersion(orgId: string, versionId: string) {
+export async function runHistoryForVersion(orgId: string, versionId: string) {
   return all<RunRow & { job_count: number }>(
     `SELECT r.*, (SELECT COUNT(*) FROM jobs j WHERE j.pipeline_run_id = r.id) job_count
      FROM pipeline_runs r WHERE r.org_id = ? AND r.document_version_id = ? ORDER BY r.created_at DESC`,
@@ -304,25 +348,24 @@ export function runHistoryForVersion(orgId: string, versionId: string) {
   );
 }
 
-export function dbQueueSnapshot() {
-  const rows = all<{ status: string; stage: string; c: number }>("SELECT status, stage, COUNT(*) c FROM jobs GROUP BY status, stage");
-  return rows;
+export async function dbQueueSnapshot() {
+  return all<{ status: string; stage: string; c: number }>("SELECT status, stage, COUNT(*) c FROM jobs GROUP BY status, stage");
 }
 
-export function jobDiagnostics(jobId: string) {
+export async function jobDiagnostics(jobId: string) {
   return {
-    job: one<JobRow>("SELECT * FROM jobs WHERE id = ?", jobId),
-    attempts: all<{ attempt_no: number; status: string; error: string | null; started_at: string; finished_at: string | null; duration_ms: number | null; worker_id: string }>(
+    job: await one<JobRow>("SELECT * FROM jobs WHERE id = ?", jobId),
+    attempts: await all<{ attempt_no: number; status: string; error: string | null; started_at: string; finished_at: string | null; duration_ms: number | null; worker_id: string }>(
       "SELECT attempt_no, status, error, started_at, finished_at, duration_ms, worker_id FROM job_attempts WHERE job_id = ? ORDER BY attempt_no",
       jobId,
     ),
   };
 }
 
-export function pendingJobsForRun(runId: string): number {
-  return one<{ c: number }>("SELECT COUNT(*) c FROM jobs WHERE pipeline_run_id = ? AND status IN ('pending','leased')", runId)?.c ?? 0;
+export async function pendingJobsForRun(runId: string): Promise<number> {
+  return (await one<{ c: number }>("SELECT COUNT(*) c FROM jobs WHERE pipeline_run_id = ? AND status IN ('pending','leased')", runId))?.c ?? 0;
 }
 
-export function ensureDatabaseReady(): void {
-  db.prepare("SELECT 1").get();
+export async function ensureDatabaseReady(): Promise<void> {
+  await ensureReady();
 }

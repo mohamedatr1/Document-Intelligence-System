@@ -15,13 +15,13 @@ export default async function SettingsPage() {
   const user = await requirePageUser();
   const isAdmin = roleAtLeast(user.role, "admin");
   const provider = providerStatus();
-  const users = isAdmin ? listOrgUsers(user.orgId) : [];
-  const keys = isAdmin ? listApiKeys(user.orgId) : [];
-  const categories = listCategories(user.orgId);
-  const schemas = listSchemas();
-  const settings = orgSettings(user.orgId) as { retention?: { retentionDays?: number } };
+  const users = isAdmin ? await listOrgUsers(user.orgId) : [];
+  const keys = isAdmin ? await listApiKeys(user.orgId) : [];
+  const categories = await listCategories(user.orgId);
+  const schemas = await listSchemas();
+  const settings = (await orgSettings(user.orgId)) as { retention?: { retentionDays?: number } };
   const storage = storageInfo();
-  const workers = isAdmin ? listWorkers() : [];
+  const workers = isAdmin ? await listWorkers() : [];
 
   return (
     <>

@@ -48,7 +48,7 @@ const manifest = {
   blobs: "blobs/",
   dataDir: config.dataDir,
   encryptionEnabled: Boolean(config.security.encryptionKey),
-  footprint: storageFootprint(),
+  footprint: await storageFootprint(),
   note: "Restore by stopping writers, restoring the SQLite backup, then replacing data/blobs. Verify /api/health/live and one document preview before reopening traffic.",
 };
 fs.writeFileSync(path.join(backupDir, "manifest.json"), JSON.stringify(manifest, null, 2));

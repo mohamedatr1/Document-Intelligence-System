@@ -137,7 +137,7 @@ export type RunView = {
   created_at: string;
 };
 
-export function listDocuments(orgId: string, filters: { status?: string; q?: string; category?: string; limit?: number; offset?: number } = {}) {
+export async function listDocuments(orgId: string, filters: { status?: string; q?: string; category?: string; limit?: number; offset?: number } = {}) {
   const where: string[] = ["d.org_id = ?", "d.deleted_at IS NULL"];
   const params: unknown[] = [orgId];
   if (filters.status && filters.status !== "all") {
@@ -149,12 +149,12 @@ export function listDocuments(orgId: string, filters: { status?: string; q?: str
     params.push(filters.category);
   }
   if (filters.q) {
-    where.push("(d.title LIKE ? OR d.original_filename LIKE ? OR EXISTS (SELECT 1 FROM document_versions v WHERE v.document_id = d.id AND v.sha256 = ?))");
+    where.push("(d.title ILIKE ? OR d.original_filename ILIKE ? OR EXISTS (SELECT 1 FROM document_versions v WHERE v.document_id = d.id AND v.sha256 = ?))");
     params.push(`%${filters.q}%`, `%${filters.q}%`, filters.q);
   }
   const limit = Math.min(filters.limit ?? 50, 200);
   const offset = filters.offset ?? 0;
-  const rows = all<DocumentRow & { page_count: number | null; open_errors: number; fields_total: number }>(
+  const rows = await all<DocumentRow & { page_count: number | null; open_errors: number; fields_total: number }>(
     `SELECT d.*, 
        (SELECT v.page_count FROM document_versions v WHERE v.id = d.current_version_id) page_count,
        (SELECT COUNT(*) FROM validation_results vr WHERE vr.document_id = d.id AND vr.passed = 0 AND vr.severity = 'error'
@@ -165,40 +165,40 @@ export function listDocuments(orgId: string, filters: { status?: string; q?: str
      ORDER BY d.created_at DESC LIMIT ? OFFSET ?`,
     ...params, limit, offset,
   );
-  const total = one<{ c: number }>(`SELECT COUNT(*) c FROM documents d WHERE ${where.join(" AND ")}`, ...params)?.c ?? 0;
+  const total = (await one<{ c: number }>(`SELECT COUNT(*) c FROM documents d WHERE ${where.join(" AND ")}`, ...params))?.c ?? 0;
   return { rows, total };
 }
 
-export function getDocumentRow(orgId: string, docId: string): DocumentRow | undefined {
+export async function getDocumentRow(orgId: string, docId: string): Promise<DocumentRow | undefined> {
   return one<DocumentRow>("SELECT * FROM documents WHERE id = ? AND org_id = ?", docId, orgId);
 }
 
-export function listVersions(orgId: string, docId: string): VersionRow[] {
+export async function listVersions(orgId: string, docId: string): Promise<VersionRow[]> {
   return all<VersionRow>("SELECT * FROM document_versions WHERE document_id = ? AND org_id = ? ORDER BY version_no DESC", docId, orgId);
 }
 
-export function listPages(versionId: string): PageRowView[] {
+export async function listPages(versionId: string): Promise<PageRowView[]> {
   return all<PageRowView>(
     "SELECT id, page_no, width, height, text_source, char_count, ocr_confidence, image_blob_id FROM pages WHERE document_version_id = ? ORDER BY page_no",
     versionId,
   );
 }
 
-export function listRuns(orgId: string, docId: string): RunView[] {
+export async function listRuns(orgId: string, docId: string): Promise<RunView[]> {
   return all<RunView>(
     "SELECT id, status, stage, provider, extractor_version, schema_key, classification_json, requested_category, attempt_of_run_id, triggered_by, started_at, finished_at, error, created_at FROM pipeline_runs WHERE document_id = ? AND org_id = ? ORDER BY created_at DESC",
     docId, orgId,
   );
 }
 
-export function latestRun(orgId: string, docId: string): RunView | undefined {
+export async function latestRun(orgId: string, docId: string): Promise<RunView | undefined> {
   return one<RunView>(
     "SELECT id, status, stage, provider, extractor_version, schema_key, classification_json, requested_category, attempt_of_run_id, triggered_by, started_at, finished_at, error, created_at FROM pipeline_runs WHERE document_id = ? AND org_id = ? ORDER BY created_at DESC LIMIT 1",
     docId, orgId,
   );
 }
 
-export function listFields(runId: string): FieldRow[] {
+export async function listFields(runId: string): Promise<FieldRow[]> {
   return all<FieldRow>(
     `SELECT id, group_key, field_path, label, data_type, value_text, value_json, normalized_text, normalized_json,
             confidence, method, evidence_status, validation_status, status, is_required, created_at, updated_at
@@ -207,10 +207,10 @@ export function listFields(runId: string): FieldRow[] {
   );
 }
 
-export function listEvidence(fieldIds: string[]): Map<string, EvidenceRow[]> {
+export async function listEvidence(fieldIds: string[]): Promise<Map<string, EvidenceRow[]>> {
   if (!fieldIds.length) return new Map();
   const placeholders = fieldIds.map(() => "?").join(",");
-  const rows = all<EvidenceRow>(
+  const rows = await all<EvidenceRow>(
     `SELECT id, field_id, page_no, snippet, bbox_json, char_start, char_end, source_kind, method, confidence, verified
      FROM field_evidence WHERE field_id IN (${placeholders}) ORDER BY page_no`,
     ...fieldIds,
@@ -224,7 +224,7 @@ export function listEvidence(fieldIds: string[]): Map<string, EvidenceRow[]> {
   return map;
 }
 
-export function listDecisions(orgId: string, versionId: string): DecisionRow[] {
+export async function listDecisions(orgId: string, versionId: string): Promise<DecisionRow[]> {
   return all<DecisionRow>(
     `SELECT r.id, r.field_id, r.reviewer_id, u.name AS reviewer_name, r.action, r.old_value, r.new_value, r.reason, r.created_at
      FROM review_decisions r LEFT JOIN users u ON u.id = r.reviewer_id
@@ -233,8 +233,8 @@ export function listDecisions(orgId: string, versionId: string): DecisionRow[] {
   );
 }
 
-export function latestCorrections(versionId: string): Map<string, DecisionRow> {
-  const rows = all<DecisionRow>(
+export async function latestCorrections(versionId: string): Promise<Map<string, DecisionRow>> {
+  const rows = await all<DecisionRow>(
     `SELECT r.id, r.field_id, r.reviewer_id, u.name AS reviewer_name, r.action, r.old_value, r.new_value, r.reason, r.created_at
      FROM review_decisions r LEFT JOIN users u ON u.id = r.reviewer_id
      WHERE r.document_version_id = ? AND r.action = 'correct_field' ORDER BY r.created_at ASC`,
@@ -245,7 +245,7 @@ export function latestCorrections(versionId: string): Map<string, DecisionRow> {
   return map;
 }
 
-export function listValidations(runId: string): ValidationRow[] {
+export async function listValidations(runId: string): Promise<ValidationRow[]> {
   return all<ValidationRow>(
     "SELECT id, rule_code, severity, field_path, message, passed, details_json, created_at FROM validation_results WHERE pipeline_run_id = ? ORDER BY severity DESC, rule_code",
     runId,
@@ -286,32 +286,32 @@ export function resolveFields(fields: FieldRow[], evidenceMap: Map<string, Evide
   });
 }
 
-export function getDocumentDetail(orgId: string, docId: string) {
-  const doc = getDocumentRow(orgId, docId);
+export async function getDocumentDetail(orgId: string, docId: string) {
+  const doc = await getDocumentRow(orgId, docId);
   if (!doc) return null;
-  const versions = listVersions(orgId, docId);
+  const versions = await listVersions(orgId, docId);
   const currentVersion = versions.find((v) => v.id === doc.current_version_id) ?? versions[0] ?? null;
-  const runs = listRuns(orgId, docId);
+  const runs = await listRuns(orgId, docId);
   const run = runs[0] ?? null;
-  const pages = currentVersion ? listPages(currentVersion.id) : [];
-  const fields = run ? listFields(run.id) : [];
-  const evidenceMap = listEvidence(fields.map((f) => f.id));
-  const decisions = currentVersion ? listDecisions(orgId, currentVersion.id) : [];
-  const corrections = currentVersion ? latestCorrections(currentVersion.id) : new Map();
-  const validations = run ? listValidations(run.id) : [];
+  const pages = currentVersion ? await listPages(currentVersion.id) : [];
+  const fields = run ? await listFields(run.id) : [];
+  const evidenceMap = await listEvidence(fields.map((f) => f.id));
+  const decisions = currentVersion ? await listDecisions(orgId, currentVersion.id) : [];
+  const corrections = currentVersion ? await latestCorrections(currentVersion.id) : new Map();
+  const validations = run ? await listValidations(run.id) : [];
   const resolved = resolveFields(fields, evidenceMap, corrections, validations);
-  const approvals = all<{ id: string; approved_by: string; approved_at: string; note: string | null; snapshot_hash: string; revoked_at: string | null }>(
+  const approvals = await all<{ id: string; approved_by: string; approved_at: string; note: string | null; snapshot_hash: string; revoked_at: string | null }>(
     "SELECT id, approved_by, approved_at, note, snapshot_hash, revoked_at FROM approvals WHERE document_version_id = ? ORDER BY approved_at DESC",
     currentVersion?.id ?? "",
   );
-  const audit = all<{ id: string; action: string; actor_type: string; actor_id: string | null; metadata_json: string | null; created_at: string }>(
+  const audit = await all<{ id: string; action: string; actor_type: string; actor_id: string | null; metadata_json: string | null; created_at: string }>(
     "SELECT id, action, actor_type, actor_id, metadata_json, created_at FROM audit_events WHERE entity_id = ? OR (entity_type = 'document' AND entity_id = ?) ORDER BY created_at DESC LIMIT 40",
     docId, docId,
   );
   return { doc, versions, currentVersion, runs, run, pages, fields: resolved, decisions, validations, approvals, audit, provider: providerStatus() };
 }
 
-export function fieldById(orgId: string, fieldId: string) {
+export async function fieldById(orgId: string, fieldId: string) {
   return one<FieldRow & { document_id: string; document_version_id: string; pipeline_run_id: string }>(
     `SELECT id, group_key, field_path, label, data_type, value_text, value_json, normalized_text, normalized_json,
             confidence, method, evidence_status, validation_status, status, is_required, created_at, updated_at,
@@ -321,7 +321,7 @@ export function fieldById(orgId: string, fieldId: string) {
   );
 }
 
-export function listQueue(orgId: string, status?: string) {
+export async function listQueue(orgId: string, status?: string) {
   const where = ["j.org_id = ?"];
   const params: unknown[] = [orgId];
   if (status && status !== "all") {
@@ -345,11 +345,11 @@ export function listQueue(orgId: string, status?: string) {
   );
 }
 
-export function listAudit(orgId: string, filters: { action?: string; entityId?: string; limit?: number } = {}) {
+export async function listAudit(orgId: string, filters: { action?: string; entityId?: string; limit?: number } = {}) {
   const where = ["a.org_id = ?"];
   const params: unknown[] = [orgId];
   if (filters.action && filters.action !== "all") {
-    where.push("a.action LIKE ?");
+    where.push("a.action ILIKE ?");
     params.push(`${filters.action}%`);
   }
   if (filters.entityId) {
@@ -368,7 +368,7 @@ export function listAudit(orgId: string, filters: { action?: string; entityId?: 
   );
 }
 
-export function listDocJobs(orgId: string, docId: string) {
+export async function listDocJobs(orgId: string, docId: string) {
   return all<{
     id: string; stage: string; status: string; attempts: number; max_attempts: number; last_error: string | null;
     created_at: string; started_at: string | null; finished_at: string | null; duration_ms: number | null;
@@ -382,7 +382,7 @@ export function listDocJobs(orgId: string, docId: string) {
   );
 }
 
-export function listJobAttempts(jobId: string) {
+export async function listJobAttempts(jobId: string) {
   return all<{ attempt_no: number; status: string; error: string | null; started_at: string; finished_at: string | null; duration_ms: number | null; worker_id: string }>(
     "SELECT attempt_no, status, error, started_at, finished_at, duration_ms, worker_id FROM job_attempts WHERE job_id = ? ORDER BY attempt_no",
     jobId,
@@ -400,11 +400,11 @@ export type JobAttemptRow = {
   worker_id: string;
 };
 
-export function listJobAttemptsForJobs(jobIds: string[]): Map<string, JobAttemptRow[]> {
+export async function listJobAttemptsForJobs(jobIds: string[]): Promise<Map<string, JobAttemptRow[]>> {
   const map = new Map<string, JobAttemptRow[]>();
   if (!jobIds.length) return map;
   const placeholders = jobIds.map(() => "?").join(",");
-  const rows = all<JobAttemptRow>(
+  const rows = await all<JobAttemptRow>(
     `SELECT job_id, attempt_no, status, error, started_at, finished_at, duration_ms, worker_id
      FROM job_attempts WHERE job_id IN (${placeholders}) ORDER BY job_id, attempt_no`,
     ...jobIds,
@@ -417,20 +417,23 @@ export function listJobAttemptsForJobs(jobIds: string[]): Map<string, JobAttempt
   return map;
 }
 
-export function listWorkers(requestingOrgId?: string) {
-  const rows = all<{
+export async function listWorkers(requestingOrgId?: string) {
+  const rows = await all<{
     id: string; hostname: string; pid: number; mode: string; status: string; current_job_id: string | null;
     started_at: string; last_heartbeat_at: string; jobs_completed: number; jobs_failed: number;
   }>(
     "SELECT id, hostname, pid, mode, status, current_job_id, started_at, last_heartbeat_at, jobs_completed, jobs_failed FROM workers ORDER BY last_heartbeat_at DESC LIMIT 10",
   );
   const now = Date.now();
-  const scoped = requestingOrgId
-    ? rows.filter((worker) =>
-      !worker.current_job_id
-      || one<{ org_id: string }>("SELECT org_id FROM jobs WHERE id = ?", worker.current_job_id)?.org_id === requestingOrgId,
-    )
-    : rows;
+  const scoped: typeof rows = [];
+  for (const worker of rows) {
+    if (!requestingOrgId || !worker.current_job_id) {
+      scoped.push(worker);
+    } else {
+      const job = await one<{ org_id: string }>("SELECT org_id FROM jobs WHERE id = ?", worker.current_job_id);
+      if (job?.org_id === requestingOrgId) scoped.push(worker);
+    }
+  }
   return scoped
     .filter((w) => now - new Date(w.last_heartbeat_at).getTime() < 7 * 24 * 3600 * 1000)
     .map((w) => ({
@@ -439,26 +442,26 @@ export function listWorkers(requestingOrgId?: string) {
     }));
 }
 
-export function orgSettings(orgId: string): Record<string, unknown> {
-  const rows = all<{ key: string; value_json: string }>("SELECT key, value_json FROM org_settings WHERE org_id = ?", orgId);
+export async function orgSettings(orgId: string): Promise<Record<string, unknown>> {
+  const rows = await all<{ key: string; value_json: string }>("SELECT key, value_json FROM org_settings WHERE org_id = ?", orgId);
   return Object.fromEntries(rows.map((r) => [r.key, safeJsonParse<unknown>(r.value_json, null)]));
 }
 
-export function listApiKeys(orgId: string) {
+export async function listApiKeys(orgId: string) {
   return all<{ id: string; name: string; prefix: string; scopes: string | null; expires_at: string | null; created_at: string; last_used_at: string | null; revoked_at: string | null }>(
     "SELECT id, name, prefix, scopes, expires_at, created_at, last_used_at, revoked_at FROM api_keys WHERE org_id = ? ORDER BY created_at DESC",
     orgId,
   );
 }
 
-export function listCategories(orgId: string) {
+export async function listCategories(orgId: string) {
   return all<{ id: string; key: string; label: string; schema_key: string | null; is_active: number }>(
     "SELECT id, key, label, schema_key, is_active FROM document_categories WHERE (org_id = ? OR org_id IS NULL) AND is_active = 1 ORDER BY label",
     orgId,
   );
 }
 
-export function listSchemas() {
+export async function listSchemas() {
   return all<{ key: string; version: number; document_type: string; label: string; json_schema: string; field_defs: string }>(
     "SELECT key, version, document_type, label, json_schema, field_defs FROM extraction_schemas WHERE is_active = 1 ORDER BY label",
   );

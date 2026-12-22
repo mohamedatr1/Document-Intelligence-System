@@ -22,11 +22,11 @@ export type EvaluationOutcome = {
   failures: { caseKey: string; error: string }[];
 };
 
-function clearEvalDocuments(orgId: string): number {
-  const docs = all<{ id: string }>("SELECT id FROM documents WHERE org_id = ?", orgId);
+async function clearEvalDocuments(orgId: string): Promise<number> {
+  const docs = await all<{ id: string }>("SELECT id FROM documents WHERE org_id = ?", orgId);
   if (!docs.length) return 0;
-  withTransaction(() => {
-    for (const d of docs) run("DELETE FROM documents WHERE id = ?", d.id);
+  await withTransaction(async () => {
+    for (const d of docs) await run("DELETE FROM documents WHERE id = ?", d.id);
   });
   return docs.length;
 }
@@ -58,15 +58,15 @@ async function runCase(benchCase: BenchCase, bytes: Buffer, orgId: string, actor
     if (!ingest.pipelineRunId) throw new Error("Ingestion did not enqueue a pipeline run");
     await drainRun(ingest.pipelineRunId, 300_000);
 
-    const runRow = one<{
+    const runRow = await one<{
       id: string; status: string; error: string | null; started_at: string | null; finished_at: string | null; classification_json: string | null; schema_key: string | null;
     }>("SELECT id, status, error, started_at, finished_at, classification_json, schema_key FROM pipeline_runs WHERE id = ?", ingest.pipelineRunId);
     if (!runRow) throw new Error("Pipeline run disappeared");
     if (runRow.status === "failed") throw new Error(runRow.error ?? "Pipeline failed");
 
-    const doc = one<{ category: string | null; category_confidence: number | null }>("SELECT category, category_confidence FROM documents WHERE id = ?", ingest.documentId);
+    const doc = await one<{ category: string | null; category_confidence: number | null }>("SELECT category, category_confidence FROM documents WHERE id = ?", ingest.documentId);
     const classification = safeJsonParse<{ category?: string; confidence?: number; abstained?: boolean } | null>(runRow.classification_json, null);
-    const fields = all<FieldRow>(
+    const fields = await all<FieldRow>(
       `SELECT field_path, normalized_json, evidence_status, validation_status, status, confidence, data_type
        FROM extracted_fields WHERE pipeline_run_id = ? ORDER BY field_path`,
       runRow.id,
@@ -81,11 +81,11 @@ async function runCase(benchCase: BenchCase, bytes: Buffer, orgId: string, actor
       dataType: f.data_type,
     }));
 
-    const validations = all<{ rule_code: string; passed: number; severity: string }>(
+    const validations = await all<{ rule_code: string; passed: number; severity: string }>(
       "SELECT rule_code, passed, severity FROM validation_results WHERE pipeline_run_id = ?",
       runRow.id,
     );
-    const extractionRun = one<{ diagnostics_json: string | null; cost_usd: number | null }>(
+    const extractionRun = await one<{ diagnostics_json: string | null; cost_usd: number | null }>(
       "SELECT diagnostics_json, cost_usd FROM extraction_runs WHERE pipeline_run_id = ? ORDER BY created_at DESC LIMIT 1",
       runRow.id,
     );
@@ -175,7 +175,7 @@ export async function runEvaluation(opts: {
       : config.extraction.openai.model);
   const startedAt = nowIso();
 
-  run(
+  await run(
     `INSERT INTO evaluation_runs (id, org_id, dataset_key, dataset_hash, provider, model, extractor_version, status, cases_total, cases_completed, config_json, notes, started_at)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     evalRunId, opts.orgId, DATASET_KEY, dataset.manifest.datasetHash, opts.providerKey, model, "1.0.0",
@@ -185,7 +185,7 @@ export async function runEvaluation(opts: {
     startedAt,
   );
 
-  clearEvalDocuments(opts.orgId);
+  await clearEvalDocuments(opts.orgId);
   const results: CaseRunResult[] = [];
   const failures: { caseKey: string; error: string }[] = [];
   const bytesByKey = new Map(dataset.cases.map((c) => [c.case.key, c.bytes]));
@@ -212,7 +212,7 @@ export async function runEvaluation(opts: {
     for (const k of Object.keys(byDataType)) byDataType[k].accuracy = byDataType[k].fields ? byDataType[k].correct / byDataType[k].fields : null;
     metrics.byDataType = byDataType;
 
-    run(
+    await run(
       `INSERT INTO evaluation_cases (id, org_id, eval_run_id, case_key, document_type, expected_json, actual_json, metrics_json, status, error, latency_ms, evidence_support_rate, created_at)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       newId("case"), opts.orgId, evalRunId, benchCase.key, benchCase.docType,
@@ -222,7 +222,7 @@ export async function runEvaluation(opts: {
       result.error ? "error" : result.classificationCorrect && result.metrics.fieldNormalizedAccuracy >= 0.999 ? "passed" : "failed",
       result.error, result.latencyMs, result.evidenceSupportRate, nowIso(),
     );
-    run("UPDATE evaluation_runs SET cases_completed = ? WHERE id = ?", idx + 1, evalRunId);
+    await run("UPDATE evaluation_runs SET cases_completed = ? WHERE id = ?", idx + 1, evalRunId);
     opts.onProgress?.(idx + 1, cases.length, result);
     log.info("eval.case", {
       evalRunId, caseKey: benchCase.key, ok: !result.error,
@@ -246,15 +246,8 @@ export async function runEvaluation(opts: {
   finalMetrics.byDataType = byDataType;
 
   const finishedAt = nowIso();
-  run(
-    "UPDATE evaluation_runs SET status='completed', metrics_json=?, finished_at=?, cases_completed=? WHERE id=?",
-    JSON.stringify(finalMetrics), finishedAt, results.length, evalRunId,
-  );
-
-  fs.mkdirSync(config.benchmarkRunsDir, { recursive: true });
-  const reportPath = path.join(config.benchmarkRunsDir, `${evalRunId}.json`);
   const manifest: DatasetManifest = dataset.manifest;
-  fs.writeFileSync(reportPath, JSON.stringify({
+  const reportJson = JSON.stringify({
     evalRunId,
     datasetKey: manifest.key,
     datasetHash: manifest.datasetHash,
@@ -270,7 +263,20 @@ export async function runEvaluation(opts: {
     cases: results.map((r) => ({ ...r, comparisons: undefined })),
     manifest,
     generatedAt: finishedAt,
-  }, null, 2));
+  }, null, 2);
+  await run(
+    "UPDATE evaluation_runs SET status='completed', metrics_json=?, finished_at=?, cases_completed=?, report_json=? WHERE id=?",
+    JSON.stringify(finalMetrics), finishedAt, results.length, reportJson, evalRunId,
+  );
+
+  let reportPath = "";
+  try {
+    fs.mkdirSync(config.benchmarkRunsDir, { recursive: true });
+    reportPath = path.join(config.benchmarkRunsDir, `${evalRunId}.json`);
+    fs.writeFileSync(reportPath, reportJson);
+  } catch {
+    reportPath = `db:evaluation_runs/${evalRunId}`;
+  }
 
   return {
     evalRunId,
@@ -285,7 +291,7 @@ export async function runEvaluation(opts: {
   };
 }
 
-export function recentEvaluations(orgId: string, limit = 20) {
+export async function recentEvaluations(orgId: string, limit = 20) {
   return all<{
     id: string; dataset_key: string; provider: string; model: string; status: string;
     cases_total: number; cases_completed: number; metrics_json: string | null; started_at: string; finished_at: string | null;

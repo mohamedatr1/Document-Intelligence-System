@@ -16,8 +16,8 @@ export async function DELETE(request: Request, ctx: { params: Promise<{ id: stri
     if (!user) throw errors.unauthorized();
     if (!roleAtLeast(user.role, "admin")) throw errors.forbidden("Admin role required");
     const { id } = await ctx.params;
-    run("UPDATE api_keys SET revoked_at = ? WHERE id = ? AND org_id = ? AND revoked_at IS NULL", nowIso(), id, user.orgId);
-    recordAudit({
+    await run("UPDATE api_keys SET revoked_at = ? WHERE id = ? AND org_id = ? AND revoked_at IS NULL", nowIso(), id, user.orgId);
+    await recordAudit({
       orgId: user.orgId,
       actor: { type: "user", id: user.id },
       action: "api_key.revoked",

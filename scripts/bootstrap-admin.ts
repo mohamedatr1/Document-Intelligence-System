@@ -1,4 +1,4 @@
-import { db } from "../src/lib/db/client";
+import { closeDb } from "../src/lib/db/client";
 import { bootstrapOwnerFromEnv } from "../src/lib/db/seed";
 
 try {
@@ -12,5 +12,5 @@ try {
   console.error(err instanceof Error ? err.message : "Bootstrap failed");
   process.exitCode = 2;
 } finally {
-  db.close();
+  await closeDb();
 }

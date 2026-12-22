@@ -7,6 +7,9 @@ const nextConfig: NextConfig = {
   },
   poweredByHeader: false,
   productionBrowserSourceMaps: false,
+  outputFileTracingIncludes: {
+    "/*": ["./assets/tessdata/**/*"],
+  },
   async headers() {
     const isProduction = process.env.NODE_ENV === "production";
     const securityHeaders = [

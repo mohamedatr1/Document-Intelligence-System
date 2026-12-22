@@ -15,8 +15,8 @@ export async function GET(_request: Request, ctx: { params: Promise<{ id: string
     if (!user) throw errors.unauthorized();
     const { id } = await ctx.params;
     if (!/^eval_[a-f0-9]{24}$/.test(id)) throw errors.validation("Invalid evaluation id");
-    const row = one<{ id: string; org_id: string; org_slug: string }>(
-      `SELECT r.id, r.org_id, o.slug AS org_slug
+    const row = await one<{ id: string; org_id: string; org_slug: string; report_json: string | null }>(
+      `SELECT r.id, r.org_id, o.slug AS org_slug, r.report_json
        FROM evaluation_runs r JOIN orgs o ON o.id = r.org_id
        WHERE r.id = ?`,
       id,
@@ -25,9 +25,13 @@ export async function GET(_request: Request, ctx: { params: Promise<{ id: string
     const sameOrg = row.org_id === user.orgId;
     const systemBenchmark = row.org_slug === "eval-lab" && roleAtLeast(user.role, "admin");
     if (!sameOrg && !systemBenchmark) throw errors.notFound("Evaluation run not found");
-    const file = path.join(config.benchmarkRunsDir, `${id}.json`);
-    if (!fs.existsSync(file)) throw errors.notFound("Report file is no longer available");
-    return new Response(fs.readFileSync(file), {
+    let body: string | Buffer | null = row.report_json ?? null;
+    if (!body) {
+      const file = path.join(config.benchmarkRunsDir, `${id}.json`);
+      if (fs.existsSync(file)) body = fs.readFileSync(file);
+    }
+    if (!body) throw errors.notFound("Report file is no longer available");
+    return new Response(typeof body === "string" ? body : new Uint8Array(body), {
       headers: { "content-type": "application/json", "content-disposition": `attachment; filename="${id}.json"`, "cache-control": "no-store" },
     });
   } catch (err) {

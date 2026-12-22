@@ -1,4 +1,4 @@
-import { db } from "../src/lib/db/client";
+import { closeDb } from "../src/lib/db/client";
 import { encryptExistingBlobs } from "../src/lib/storage/blob-store";
 import { config } from "../src/lib/config";
 
@@ -7,6 +7,6 @@ if (!config.security.encryptionKey) {
   process.exit(2);
 }
 
-const result = encryptExistingBlobs();
+const result = await encryptExistingBlobs();
 console.log(JSON.stringify({ result, note: "Legacy plaintext blobs remain readable; new blobs are encrypted. Back up the key separately — losing it makes encrypted blobs unrecoverable." }, null, 2));
-db.close();
+await closeDb();

@@ -1,4 +1,5 @@
-import { assertContentLength, assertSameOrigin, clientIp, json, rateLimit } from "@/lib/http";
+import { del, get } from "@vercel/blob";
+import { assertContentLength, assertSameOrigin, clientIp, json, rateLimit, readJson } from "@/lib/http";
 import { errorResponse } from "@/lib/errors";
 import { errors } from "@/lib/errors";
 import { getSessionUser, roleAtLeast, assertMfaSatisfied } from "@/lib/auth/session";
@@ -6,7 +7,7 @@ import { ingestDocument } from "@/lib/ingest/ingest-service";
 import { config } from "@/lib/config";
 
 export const runtime = "nodejs";
-export const maxDuration = 120;
+export const maxDuration = 300;
 
 const MAX_FILES = 10;
 
@@ -17,7 +18,57 @@ export async function POST(request: Request) {
     const user = rawUser ? assertMfaSatisfied(rawUser) : null;
     if (!user) throw errors.unauthorized();
     if (!roleAtLeast(user.role, "reviewer")) throw errors.forbidden("Reviewer role required to ingest documents");
-    rateLimit(`upload:${user.orgId}`, config.rateLimits.uploadMaxPerMinute, 60_000);
+    await rateLimit(`upload:${user.orgId}`, config.rateLimits.uploadMaxPerMinute, 60_000);
+
+    const contentType = request.headers.get("content-type") ?? "";
+    if (contentType.includes("application/json")) {
+      const body = await readJson<{
+        uploads?: { pathname?: string; fileName?: string; mime?: string }[];
+        note?: string | null;
+        newVersionOf?: string | null;
+      }>(request, 64_000);
+      const uploads = Array.isArray(body.uploads) ? body.uploads.slice(0, MAX_FILES) : [];
+      if (!uploads.length) throw errors.validation("At least one uploaded file is required");
+      const note = typeof body.note === "string" ? body.note.slice(0, 500) : null;
+      const newVersionOf = typeof body.newVersionOf === "string" && body.newVersionOf ? body.newVersionOf : null;
+      const idempotencyKey = request.headers.get("idempotency-key");
+      const ip = clientIp(request);
+      const results: unknown[] = [];
+      for (const item of uploads) {
+        const pathname = typeof item.pathname === "string" ? item.pathname : "";
+        const fileName = typeof item.fileName === "string" ? item.fileName.slice(0, 255) : "upload";
+        try {
+          if (!pathname.startsWith(`uploads/${user.orgId}/`)) throw new Error("Invalid upload path");
+          const blob = await get(pathname, { access: "private" });
+          if (!blob || blob.statusCode !== 200) throw new Error("Uploaded file was not found");
+          const bytes = Buffer.from(await new Response(blob.stream).arrayBuffer());
+          if (bytes.length > config.maxUploadBytes) throw new Error(`File exceeds ${(config.maxUploadBytes / 1024 / 1024).toFixed(0)} MB limit`);
+          try {
+            const result = await ingestDocument({
+              orgId: user.orgId,
+              actorId: user.id,
+              actorType: "user",
+              fileName,
+              declaredMime: typeof item.mime === "string" ? item.mime : "",
+              bytes,
+              source: uploads.length > 1 ? "batch" : "upload",
+              note,
+              newVersionOf,
+              idempotencyKey,
+              ip,
+            });
+            results.push({ fileName, ok: true, ...result });
+          } finally {
+            try { await del(pathname); } catch { /* uploaded blob already removed */ }
+          }
+        } catch (err) {
+          results.push({ fileName, ok: false, error: err instanceof Error ? err.message : "Ingestion failed" });
+        }
+      }
+      const anyAccepted = results.some((r) => (r as { ok?: boolean }).ok);
+      return json({ results }, anyAccepted ? 201 : 422);
+    }
+
     assertContentLength(request, config.security.maxBatchBytes);
 
     const form = await request.formData();

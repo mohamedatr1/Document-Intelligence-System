@@ -18,8 +18,8 @@ export default async function DocumentsPage(props: { searchParams: Promise<Recor
   const page = Math.max(1, Number(typeof params.page === "string" ? params.page : "1") || 1);
   const pageSize = 25;
 
-  const categories = listCategories(user.orgId);
-  const { rows, total } = listDocuments(user.orgId, { status, category, q, limit: pageSize, offset: (page - 1) * pageSize });
+  const categories = await listCategories(user.orgId);
+  const { rows, total } = await listDocuments(user.orgId, { status, category, q, limit: pageSize, offset: (page - 1) * pageSize });
   const pages = Math.max(1, Math.ceil(total / pageSize));
 
   const query = (overrides: Record<string, string | number>) => {

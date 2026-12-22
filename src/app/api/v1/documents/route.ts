@@ -28,7 +28,7 @@ export async function POST(request: Request) {
   try {
     const principal = await requireApiKey(request);
     requireApiScope(principal, "ingest");
-    rateLimit(`api-ingest:${principal.keyId}`, 120, 60_000);
+    await rateLimit(`api-ingest:${principal.keyId}`, 120, 60_000);
     assertContentLength(request, config.maxUploadBytes);
     const { bytes, fileName, mime } = await readIngestRequest(request);
     if (bytes.length > config.maxUploadBytes) throw errors.payload(`File exceeds ${(config.maxUploadBytes / 1024 / 1024).toFixed(0)} MB limit`);
@@ -57,7 +57,7 @@ export async function GET(request: Request) {
     requireApiScope(principal, "read");
     const url = new URL(request.url);
     const limit = Math.min(Number(url.searchParams.get("limit") ?? 50), 100);
-    const result = listDocuments(principal.orgId, { status: url.searchParams.get("status") ?? undefined, limit });
+    const result = await listDocuments(principal.orgId, { status: url.searchParams.get("status") ?? undefined, limit });
     return json({
       data: result.rows.map((d) => ({
         id: d.id, title: d.title, status: d.status, category: d.category, createdAt: d.created_at, updatedAt: d.updated_at,

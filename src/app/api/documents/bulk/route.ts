@@ -23,10 +23,10 @@ export async function POST(request: Request) {
       try {
         if (body.action === "reprocess") {
           if (!roleAtLeast(user.role, "reviewer")) throw errors.forbidden("Reviewer role required");
-          reprocessDocument({ orgId: user.orgId, actor: { id: user.id, type: "user", role: user.role }, docId: id, category: body.category ?? null, providerKey: body.provider });
+          await reprocessDocument({ orgId: user.orgId, actor: { id: user.id, type: "user", role: user.role }, docId: id, category: body.category ?? null, providerKey: body.provider });
           results.push({ id, ok: true });
         } else if (body.action === "delete") {
-          softDeleteDocument(user.orgId, user, id);
+          await softDeleteDocument(user.orgId, user, id);
           results.push({ id, ok: true });
         } else {
           throw errors.validation("Unsupported bulk action");
@@ -35,7 +35,7 @@ export async function POST(request: Request) {
         results.push({ id, ok: false, error: err instanceof Error ? err.message : "Failed" });
       }
     }
-    recordAudit({
+    await recordAudit({
       orgId: user.orgId,
       actor: { type: "user", id: user.id },
       action: "document.bulk_action",

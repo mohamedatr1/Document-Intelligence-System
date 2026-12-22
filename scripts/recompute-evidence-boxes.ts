@@ -1,4 +1,4 @@
-import { all, db, run } from "../src/lib/db/client";
+import { all, closeDb, run } from "../src/lib/db/client";
 import { boxForRange, locateSnippet } from "../src/lib/documents/layout";
 import { loadPages } from "../src/lib/pipeline/stages";
 
@@ -26,7 +26,7 @@ type EvRow = {
   value_text: string | null;
 };
 
-const rows = all<EvRow>(
+const rows = await all<EvRow>(
   `SELECT e.id, e.document_version_id, e.page_no, e.snippet, e.method, e.bbox_json, f.value_text
    FROM field_evidence e
    JOIN extracted_fields f ON f.id = e.field_id
@@ -40,7 +40,7 @@ let updated = 0;
 const samples: string[] = [];
 
 for (const row of rows) {
-  const pages = loadPages(row.document_version_id);
+  const pages = await loadPages(row.document_version_id);
   const page = pages.find((p) => p.pageNo === row.page_no);
   if (!page) {
     unfound++;
@@ -77,7 +77,7 @@ for (const row of rows) {
   changed++;
   if (samples.length < 8) samples.push(`${row.id}: ${row.bbox_json} -> ${next}  [${row.snippet.slice(0, 50)}]`);
   if (!dryRun) {
-    run("UPDATE field_evidence SET bbox_json = ?, char_start = ?, char_end = ? WHERE id = ?", next, found.charStart, found.charEnd, row.id);
+    await run("UPDATE field_evidence SET bbox_json = ?, char_start = ?, char_end = ? WHERE id = ?", next, found.charStart, found.charEnd, row.id);
     updated++;
   }
 }
@@ -85,4 +85,4 @@ for (const row of rows) {
 console.log(`${dryRun ? "[dry-run] " : ""}evidence rows: ${rows.length}, unchanged: ${same}, ${dryRun ? "would change" : "changed"}: ${changed}, not located: ${unfound}`);
 for (const s of samples) console.log("  ", s);
 if (!dryRun) console.log(`updated ${updated} rows`);
-db.close();
+await closeDb();

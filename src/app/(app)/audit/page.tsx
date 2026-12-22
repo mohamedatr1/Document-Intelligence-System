@@ -13,7 +13,7 @@ export default async function AuditPage(props: { searchParams: Promise<Record<st
   const user = await requireAdminPageUser();
   const sp = await props.searchParams;
   const action = typeof sp.action === "string" && PREFIXES.includes(sp.action) ? sp.action : "all";
-  const events = listAudit(user.orgId, { action, limit: 200 });
+  const events = await listAudit(user.orgId, { action, limit: 200 });
 
   return (
     <>

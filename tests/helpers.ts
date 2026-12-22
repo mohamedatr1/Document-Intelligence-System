@@ -19,8 +19,8 @@ export async function setup(): Promise<{ northwind: TestOrg; contoso: TestOrg }>
   return { northwind: pick("northwind"), contoso: pick("contoso") };
 }
 
-export function clearOrgDocuments(orgId: string): void {
-  run("DELETE FROM documents WHERE org_id = ?", orgId);
+export async function clearOrgDocuments(orgId: string): Promise<void> {
+  await run("DELETE FROM documents WHERE org_id = ?", orgId);
 }
 
 export async function ingest(benchCase: BenchCase, org: TestOrg, fileName?: string) {
@@ -64,29 +64,28 @@ export function caseByKey(key: string): BenchCase {
   return CASES.find((c) => c.key === key)!;
 }
 
-export function resolvedFieldsFor(documentId: string, orgId: string) {
-  const doc = one<{ current_version_id: string }>("SELECT current_version_id FROM documents WHERE id = ? AND org_id = ?", documentId, orgId)!;
-  const runRow = latestRun(orgId, documentId)!;
-  const fields = listFields(runRow.id);
-  const evidence = listEvidence(fields.map((f) => f.id));
-  const corrections = latestCorrections(doc.current_version_id);
+export async function resolvedFieldsFor(documentId: string, orgId: string) {
+  const doc = (await one<{ current_version_id: string }>("SELECT current_version_id FROM documents WHERE id = ? AND org_id = ?", documentId, orgId))!;
+  const runRow = (await latestRun(orgId, documentId))!;
+  const fields = await listFields(runRow.id);
+  const evidence = await listEvidence(fields.map((f) => f.id));
+  const corrections = await latestCorrections(doc.current_version_id);
   return { fields, resolved: resolveFields(fields, evidence, corrections, []), run: runRow, versionId: doc.current_version_id };
 }
 
-export function jobsFor(runId: string) {
+export async function jobsFor(runId: string) {
   return all<{ stage: string; status: string; attempts: number }>("SELECT stage, status, attempts FROM jobs WHERE pipeline_run_id = ? ORDER BY created_at", runId);
 }
 
-export function userFor(email: string): {
-  id: string; orgId: string; orgName: string; orgSlug: string; email: string; name: string; role: "owner" | "reviewer" | "viewer"; sessionId: string; mustChangePassword: boolean; mfaVerified: boolean; mfaEnabled: boolean;
-} {
-  const row = one<{ id: string; org_id: string; org_name: string; org_slug: string; email: string; name: string; role: "owner" | "reviewer" | "viewer" }>(
+export async function userFor(email: string): Promise<{
+  id: string; orgId: string; orgName: string; orgSlug: string; email: string; name: string; role: "owner" | "reviewer" | "viewer"; sessionId: string; mustChangePassword: boolean; mfaVerified: boolean; mfaEnabled: boolean; mfaEnrollmentRequired: boolean;
+}> {
+  const row = (await one<{ id: string; org_id: string; org_name: string; org_slug: string; email: string; name: string; role: "owner" | "reviewer" | "viewer" }>(
     `SELECT u.id, u.org_id, u.email, u.name, u.role, o.name AS org_name, o.slug AS org_slug
      FROM users u JOIN orgs o ON o.id = u.org_id WHERE u.email = ?`,
     email,
-  )!;
+  ))!;
   return {
-    id: row.id, orgId: row.org_id, orgName: row.org_name, orgSlug: row.org_slug, email: row.email, name: row.name, role: row.role, sessionId: "test-session", mustChangePassword: false, mfaVerified: true, mfaEnabled: false,
+    id: row.id, orgId: row.org_id, orgName: row.org_name, orgSlug: row.org_slug, email: row.email, name: row.name, role: row.role, sessionId: "test-session", mustChangePassword: false, mfaVerified: true, mfaEnabled: false, mfaEnrollmentRequired: false,
   };
 }
-

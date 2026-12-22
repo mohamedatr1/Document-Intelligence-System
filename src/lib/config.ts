@@ -6,21 +6,27 @@ import fs from "node:fs";
  * and pre-existing process.env values always win (tests set their own data dir).
  */
 function loadLocalEnv(): void {
-  try {
-    const text = fs.readFileSync(path.join(process.cwd(), ".env"), "utf8");
-    for (const line of text.split(/\r?\n/)) {
-      const match = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
-      if (!match) continue;
-      const [, name, raw] = match;
-      if (process.env[name] !== undefined) continue;
-      let value = raw.trim();
-      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-        value = value.slice(1, -1);
+  if (process.env.VERCEL) return;
+  const candidates = process.env.NODE_ENV === "test"
+    ? [".env.test.local", ".env.local", ".env"]
+    : [".env.local", ".env"];
+  for (const filename of candidates) {
+    try {
+      const text = fs.readFileSync(path.join(/* turbopackIgnore: true */ process.cwd(), filename), "utf8");
+      for (const line of text.split(/\r?\n/)) {
+        const match = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
+        if (!match) continue;
+        const [, name, raw] = match;
+        if (process.env[name] !== undefined) continue;
+        let value = raw.trim();
+        if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+          value = value.slice(1, -1);
+        }
+        process.env[name] = value;
       }
-      process.env[name] = value;
+    } catch {
+      /* file not present */
     }
-  } catch {
-    /* no .env present */
   }
 }
 
@@ -32,7 +38,9 @@ function env(name: string, fallback: string): string {
 }
 
 const root = process.cwd();
-const dataDir = path.resolve(root, env("DOC_INTEL_DATA_DIR", "data"));
+const dataDir = process.env.VERCEL
+  ? "/tmp/docintel"
+  : path.resolve(/* turbopackIgnore: true */ root, env("DOC_INTEL_DATA_DIR", "data"));
 
 const opencodeGoConfig = {
   baseUrl: env("OPENCODE_GO_BASE_URL", "https://opencode.ai/inference/go/v1"),
@@ -56,19 +64,23 @@ const openaiConfig = {
 export const config = {
   appName: "Document Intelligence System",
   dataDir,
-  dbPath: path.resolve(dataDir, env("DOC_INTEL_DB", "docintel.db")),
-  blobDir: path.resolve(dataDir, "blobs"),
-  quarantineDir: path.resolve(dataDir, "quarantine"),
-  pageImageDir: path.resolve(dataDir, "page-images"),
-  benchmarkDir: path.resolve(root, "benchmark", "dataset"),
-  benchmarkRunsDir: path.resolve(root, "benchmark", "runs"),
+  dbPath: path.resolve(/* turbopackIgnore: true */ dataDir, env("DOC_INTEL_DB", "docintel.db")),
+  blobDir: path.resolve(/* turbopackIgnore: true */ dataDir, "blobs"),
+  quarantineDir: path.resolve(/* turbopackIgnore: true */ dataDir, "quarantine"),
+  pageImageDir: path.resolve(/* turbopackIgnore: true */ dataDir, "page-images"),
+  benchmarkDir: process.env.VERCEL
+    ? path.resolve(/* turbopackIgnore: true */ dataDir, "benchmark-dataset")
+    : path.resolve(/* turbopackIgnore: true */ root, "benchmark", "dataset"),
+  benchmarkRunsDir: process.env.VERCEL
+    ? path.resolve(/* turbopackIgnore: true */ dataDir, "benchmark-runs")
+    : path.resolve(/* turbopackIgnore: true */ root, "benchmark", "runs"),
   maxUploadBytes: Number(env("DOC_INTEL_MAX_UPLOAD_MB", "25")) * 1024 * 1024,
   maxPdfPages: Number(env("DOC_INTEL_MAX_PDF_PAGES", "60")),
   ocrMaxPixels: 40_000_000,
   sessionTtlHours: Number(env("DOC_INTEL_SESSION_TTL_HOURS", "12")),
   sessionIdleMinutes: Number(env("DOC_INTEL_SESSION_IDLE_MINUTES", "30")),
   worker: {
-    enabled: env("DOC_INTEL_EMBEDDED_WORKER", "true") !== "false",
+    enabled: env("DOC_INTEL_EMBEDDED_WORKER", process.env.VERCEL ? "false" : "true") !== "false",
     pollMs: Number(env("DOC_INTEL_WORKER_POLL_MS", "1000")),
     leaseMs: Number(env("DOC_INTEL_WORKER_LEASE_MS", "60000")),
     heartbeatMs: Number(env("DOC_INTEL_WORKER_HEARTBEAT_MS", "10000")),

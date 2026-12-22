@@ -27,8 +27,8 @@ type PageRow = {
   ocr_confidence: number | null;
 };
 
-export function loadPages(versionId: string): PageText[] {
-  const rows = all<PageRow>(
+export async function loadPages(versionId: string): Promise<PageText[]> {
+  const rows = await all<PageRow>(
     "SELECT page_no, width, height, text_source, text, lines_json, ocr_confidence FROM pages WHERE document_version_id = ? ORDER BY page_no",
     versionId,
   );
@@ -43,16 +43,16 @@ export function loadPages(versionId: string): PageText[] {
   }));
 }
 
-function getVersion(orgId: string, versionId: string) {
-  const row = one<{
+async function getVersion(orgId: string, versionId: string) {
+  const row = await one<{
     id: string; document_id: string; org_id: string; blob_id: string; sha256: string; mime: string; size: number; page_count: number | null;
   }>("SELECT id, document_id, org_id, blob_id, sha256, mime, size, page_count FROM document_versions WHERE id = ? AND org_id = ?", versionId, orgId);
   if (!row) throw errors.notFound("Document version not found");
   return row;
 }
 
-function getDocument(orgId: string, documentId: string) {
-  const row = one<{
+async function getDocument(orgId: string, documentId: string) {
+  const row = await one<{
     id: string; org_id: string; title: string; original_filename: string; status: string;
     category: string | null; category_confidence: number | null; current_version_id: string | null;
   }>("SELECT id, org_id, title, original_filename, status, category, category_confidence, current_version_id FROM documents WHERE id = ? AND org_id = ?", documentId, orgId);
@@ -61,8 +61,8 @@ function getDocument(orgId: string, documentId: string) {
 }
 
 export async function stageInspect(runRow: RunRow): Promise<StageResult> {
-  const version = getVersion(runRow.org_id, runRow.document_version_id);
-  const bytes = readBlob(version.blob_id);
+  const version = await getVersion(runRow.org_id, runRow.document_version_id);
+  const bytes = await readBlob(version.blob_id);
   const actual = sha256Hex(bytes);
   if (actual !== version.sha256) {
     throw new Error("File integrity check failed: stored bytes do not match the registered SHA-256");
@@ -71,7 +71,7 @@ export async function stageInspect(runRow: RunRow): Promise<StageResult> {
   const t0 = Date.now();
   const inspected = await inspectDocument(bytes, version.mime);
 
-  const oldPageImages = all<{ image_blob_id: string | null }>(
+  const oldPageImages = await all<{ image_blob_id: string | null }>(
     "SELECT image_blob_id FROM pages WHERE document_version_id = ? AND image_blob_id IS NOT NULL",
     version.id,
   );
@@ -94,30 +94,30 @@ export async function stageInspect(runRow: RunRow): Promise<StageResult> {
 
   const oldBlobIds = oldPageImages.map((row) => row.image_blob_id).filter((id): id is string => Boolean(id));
 
-  withTransaction(() => {
-    run("DELETE FROM pages WHERE document_version_id = ?", version.id);
+  await withTransaction(async () => {
+    await run("DELETE FROM pages WHERE document_version_id = ?", version.id);
     for (const page of pageRows) {
-      const blob = putBlob(page.png, "image/png", "page_image");
-      run(
+      const blob = await putBlob(page.png, "image/png", "page_image");
+      await run(
         `INSERT INTO pages (id, org_id, document_version_id, page_no, width, height, text_source, text, lines_json, char_count, ocr_confidence, image_blob_id, created_at)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         newId("pg"), runRow.org_id, version.id, page.pageNo, page.width, page.height, page.textSource,
         page.text, JSON.stringify(page.lines), page.text.length, page.confidence, blob.id, nowIso(),
       );
     }
-    run(
+    await run(
       "UPDATE document_versions SET page_count = ?, text_source = ? WHERE id = ?",
       inspected.numPages, inspected.textSource, version.id,
     );
-    run("UPDATE documents SET status='processing', updated_at=? WHERE id=?", nowIso(), version.document_id);
+    await run("UPDATE documents SET status='processing', updated_at=? WHERE id=?", nowIso(), version.document_id);
   });
 
   // Only now that the replacement pages are committed may the old images be released.
   // If the transaction rolled back, the previous pages and blobs remain intact.
-  for (const blobId of oldBlobIds) releaseBlob(blobId);
+  for (const blobId of oldBlobIds) await releaseBlob(blobId);
 
-  recordMetric(runRow.org_id, "pipeline.inspect_ms", Date.now() - t0, "ms", { pages: inspected.numPages, ocrPages: inspected.ocrPages });
-  recordMetric(runRow.org_id, "ocr.pages", inspected.ocrPages, "page");
+  await recordMetric(runRow.org_id, "pipeline.inspect_ms", Date.now() - t0, "ms", { pages: inspected.numPages, ocrPages: inspected.ocrPages });
+  await recordMetric(runRow.org_id, "ocr.pages", inspected.ocrPages, "page");
   log.info("stage.inspect", {
     orgId: runRow.org_id, runId: runRow.id, pages: inspected.numPages,
     ocrPages: inspected.ocrPages, textSource: inspected.textSource, ms: Date.now() - t0,
@@ -126,8 +126,8 @@ export async function stageInspect(runRow: RunRow): Promise<StageResult> {
 }
 
 export async function stageClassify(runRow: RunRow): Promise<StageResult> {
-  const doc = getDocument(runRow.org_id, runRow.document_id);
-  const pages = loadPages(runRow.document_version_id);
+  const doc = await getDocument(runRow.org_id, runRow.document_id);
+  const pages = await loadPages(runRow.document_version_id);
   let classification: ClassificationResult;
 
   if (runRow.requested_category) {
@@ -145,18 +145,18 @@ export async function stageClassify(runRow: RunRow): Promise<StageResult> {
   const schema = getSchema(`${classification.category}@1`);
   const schemaKey = classification.category !== "unknown" && schema ? schema.key : null;
 
-  run(
+  await run(
     "UPDATE pipeline_runs SET classification_json = ?, schema_key = ?, updated_at = ? WHERE id = ?",
     JSON.stringify({ ...classification, classifierVersion: CLASSIFIER_VERSION, requestedCategory: runRow.requested_category }),
     schemaKey, nowIso(), runRow.id,
   );
-  run(
+  await run(
     "UPDATE documents SET category = ?, category_confidence = ?, updated_at = ? WHERE id = ?",
     classification.category === "unknown" ? null : classification.category,
     classification.confidence, nowIso(), doc.id,
   );
 
-  recordMetric(runRow.org_id, "classify.confidence", Math.round(classification.confidence * 100), "percent", { category: classification.category });
+  await recordMetric(runRow.org_id, "classify.confidence", Math.round(classification.confidence * 100), "percent", { category: classification.category });
   log.info("stage.classify", {
     runId: runRow.id, category: classification.category, confidence: classification.confidence,
     abstained: classification.abstained, schemaKey,
@@ -173,8 +173,8 @@ export async function stageExtract(runRow: RunRow): Promise<StageResult> {
   if (!runRow.schema_key) return { nextStage: "validate", note: "No schema; extraction skipped" };
   const schema = getSchema(runRow.schema_key);
   if (!schema) throw new Error(`Schema "${runRow.schema_key}" is not registered`);
-  const doc = getDocument(runRow.org_id, runRow.document_id);
-  const pages = loadPages(runRow.document_version_id);
+  const doc = await getDocument(runRow.org_id, runRow.document_id);
+  const pages = await loadPages(runRow.document_version_id);
   if (!pages.length) throw new Error("No page text is available; the inspect stage must complete before extraction");
   const provider = getProvider(runRow.provider);
 
@@ -196,9 +196,9 @@ export async function stageExtract(runRow: RunRow): Promise<StageResult> {
     sessionId: runRow.id,
   });
 
-  recordMetric(runRow.org_id, "extract.fields", result.fieldCount, "field", { provider: runRow.provider, schema: schema.key });
-  recordMetric(runRow.org_id, "extract.latency_ms", Date.now() - extractionStartedAt, "ms", { provider: runRow.provider });
-  recordMetric(runRow.org_id, "extract.evidence_supported", result.evidenceSupported, "field");
+  await recordMetric(runRow.org_id, "extract.fields", result.fieldCount, "field", { provider: runRow.provider, schema: schema.key });
+  await recordMetric(runRow.org_id, "extract.latency_ms", Date.now() - extractionStartedAt, "ms", { provider: runRow.provider });
+  await recordMetric(runRow.org_id, "extract.evidence_supported", result.evidenceSupported, "field");
   log.info("stage.extract", {
     runId: runRow.id, provider: runRow.provider, schema: schema.key,
     fields: result.fieldCount, supported: result.evidenceSupported, status: result.status,
@@ -206,8 +206,8 @@ export async function stageExtract(runRow: RunRow): Promise<StageResult> {
   return { nextStage: "validate" };
 }
 
-function loadFieldSnapshots(runId: string): FieldSnapshot[] {
-  const rows = all<{
+async function loadFieldSnapshots(runId: string): Promise<FieldSnapshot[]> {
+  const rows = await all<{
     field_path: string; label: string; data_type: string; normalized_json: string | null;
     evidence_status: FieldSnapshot["evidenceStatus"]; validation_status: FieldSnapshot["validationStatus"];
     method: string; is_required: number; group_key: string | null;
@@ -228,14 +228,14 @@ function loadFieldSnapshots(runId: string): FieldSnapshot[] {
   }));
 }
 
-function findDuplicateInvoice(orgId: string, documentId: string, fields: FieldSnapshot[]): { documentId: string; title: string } | null {
+async function findDuplicateInvoice(orgId: string, documentId: string, fields: FieldSnapshot[]): Promise<{ documentId: string; title: string } | null> {
   const numberField = fields.find((f) => f.path === "invoice_number" && f.normalizedValue);
   if (!numberField) return null;
   const number = String(numberField.normalizedValue);
   const supplierField = fields.find((f) => f.path === "supplier_name" && f.normalizedValue);
   const supplier = supplierField ? String(supplierField.normalizedValue) : null;
 
-  const rows = all<{ id: string; title: string }>(
+  const rows = await all<{ id: string; title: string }>(
     `SELECT DISTINCT d.id, d.title
      FROM extracted_fields f
      JOIN documents d ON d.id = f.document_id
@@ -244,7 +244,7 @@ function findDuplicateInvoice(orgId: string, documentId: string, fields: FieldSn
        AND f.pipeline_run_id = (SELECT id FROM pipeline_runs p WHERE p.document_id = d.id ORDER BY p.created_at DESC LIMIT 1)
        AND lower(f.normalized_text) = lower(?)
        AND (
-         ? IS NULL OR EXISTS (
+         CAST(? AS TEXT) IS NULL OR EXISTS (
            SELECT 1 FROM extracted_fields s
            WHERE s.document_id = f.document_id AND s.pipeline_run_id = f.pipeline_run_id
              AND s.field_path = 'supplier_name' AND lower(s.normalized_text) = lower(?)
@@ -257,12 +257,12 @@ function findDuplicateInvoice(orgId: string, documentId: string, fields: FieldSn
 }
 
 export async function stageValidate(runRow: RunRow): Promise<StageResult> {
-  const doc = getDocument(runRow.org_id, runRow.document_id);
-  const pages = loadPages(runRow.document_version_id);
+  const doc = await getDocument(runRow.org_id, runRow.document_id);
+  const pages = await loadPages(runRow.document_version_id);
   const schema = runRow.schema_key ? getSchema(runRow.schema_key) ?? null : null;
-  const fields = loadFieldSnapshots(runRow.id);
+  const fields = await loadFieldSnapshots(runRow.id);
   const classification = safeJsonParse<ClassificationResult | null>(runRow.classification_json, null);
-  const duplicateInvoice = schema?.documentType === "invoice" ? findDuplicateInvoice(runRow.org_id, doc.id, fields) : null;
+  const duplicateInvoice = schema?.documentType === "invoice" ? await findDuplicateInvoice(runRow.org_id, doc.id, fields) : null;
 
   const ruleInput = {
     schema,
@@ -285,10 +285,10 @@ export async function stageValidate(runRow: RunRow): Promise<StageResult> {
   const errorsCount = failed.filter((i) => i.severity === "error").length;
   const warningsCount = failed.filter((i) => i.severity === "warning").length;
 
-  withTransaction(() => {
-    run("DELETE FROM validation_results WHERE pipeline_run_id = ?", runRow.id);
+  await withTransaction(async () => {
+    await run("DELETE FROM validation_results WHERE pipeline_run_id = ?", runRow.id);
     for (const issue of [...issues, ...passed]) {
-      run(
+      await run(
         `INSERT INTO validation_results (id, org_id, document_id, document_version_id, pipeline_run_id, rule_code, severity, field_path, message, passed, details_json, created_at)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
         newId("val"), runRow.org_id, doc.id, runRow.document_version_id, runRow.id,
@@ -298,41 +298,41 @@ export async function stageValidate(runRow: RunRow): Promise<StageResult> {
     }
     const flagged = new Set(failed.map((i) => i.fieldPath).filter(Boolean) as string[]);
     for (const path of flagged) {
-      run(
+      await run(
         "UPDATE extracted_fields SET status='needs_review', updated_at=? WHERE pipeline_run_id=? AND field_path=? AND status IN ('extracted')",
         nowIso(), runRow.id, path,
       );
     }
     const reviewRequired = failed.length > 0 || fields.some((f) => f.isRequired && (f.normalizedValue === null || f.normalizedValue === undefined));
-    run("UPDATE documents SET review_required = ?, updated_at = ? WHERE id = ?", reviewRequired ? 1 : 0, nowIso(), doc.id);
+    await run("UPDATE documents SET review_required = ?, updated_at = ? WHERE id = ?", reviewRequired ? 1 : 0, nowIso(), doc.id);
   });
 
-  recordMetric(runRow.org_id, "validation.errors", errorsCount, "rule");
-  recordMetric(runRow.org_id, "validation.warnings", warningsCount, "rule");
+  await recordMetric(runRow.org_id, "validation.errors", errorsCount, "rule");
+  await recordMetric(runRow.org_id, "validation.warnings", warningsCount, "rule");
   log.info("stage.validate", { runId: runRow.id, errors: errorsCount, warnings: warningsCount, rules: issues.length });
   return { nextStage: "finalize" };
 }
 
 export async function stageFinalize(runRow: RunRow): Promise<StageResult> {
-  const doc = getDocument(runRow.org_id, runRow.document_id);
-  const fieldCounts = one<{ total: number; supported: number; unsupported: number }>(
+  const doc = await getDocument(runRow.org_id, runRow.document_id);
+  const fieldCounts = await one<{ total: number; supported: number; unsupported: number }>(
     `SELECT COUNT(*) total,
             SUM(CASE WHEN evidence_status='supported' THEN 1 ELSE 0 END) supported,
             SUM(CASE WHEN evidence_status IN ('unsupported','none') THEN 1 ELSE 0 END) unsupported
      FROM extracted_fields WHERE pipeline_run_id = ?`,
     runRow.id,
   );
-  const openErrors = one<{ c: number }>(
+  const openErrors = (await one<{ c: number }>(
     "SELECT COUNT(*) c FROM validation_results WHERE pipeline_run_id = ? AND passed = 0 AND severity = 'error'",
     runRow.id,
-  )?.c ?? 0;
+  ))?.c ?? 0;
 
-  withTransaction(() => {
-    run("UPDATE documents SET status='needs_review', updated_at=?, review_required=1 WHERE id=? AND status <> 'approved'", nowIso(), doc.id);
-    run("UPDATE pipeline_runs SET stage='finalize', updated_at=? WHERE id=?", nowIso(), runRow.id);
+  await withTransaction(async () => {
+    await run("UPDATE documents SET status='needs_review', updated_at=?, review_required=1 WHERE id=? AND status <> 'approved'", nowIso(), doc.id);
+    await run("UPDATE pipeline_runs SET stage='finalize', updated_at=? WHERE id=?", nowIso(), runRow.id);
   });
 
-  recordAudit({
+  await recordAudit({
     orgId: runRow.org_id,
     actor: { type: "system" },
     action: "document.processed",
@@ -355,11 +355,11 @@ export async function stageFinalize(runRow: RunRow): Promise<StageResult> {
 
 export async function executeStage(stage: Stage, runRow: RunRow): Promise<StageResult> {
   switch (stage) {
-    case "inspect": return stageInspect(runRow);
-    case "classify": return stageClassify(runRow);
-    case "extract": return stageExtract(runRow);
-    case "validate": return stageValidate(runRow);
-    case "finalize": return stageFinalize(runRow);
+    case "inspect": return await stageInspect(runRow);
+    case "classify": return await stageClassify(runRow);
+    case "extract": return await stageExtract(runRow);
+    case "validate": return await stageValidate(runRow);
+    case "finalize": return await stageFinalize(runRow);
     default: throw new Error(`Unknown stage ${stage}`);
   }
 }

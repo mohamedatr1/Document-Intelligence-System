@@ -1,0 +1,25 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "functions": {
+    "src/app/api/queues/pipeline/route.ts": {
+      "maxDuration": 300,
+      "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "docintel-pipeline" }]
+    },
+    "src/app/api/documents/route.ts": {
+      "maxDuration": 300
+    },
+    "src/app/api/evaluation/run/route.ts": {
+      "maxDuration": 300
+    },
+    "src/app/api/maintenance/cron/route.ts": {
+      "maxDuration": 300
+    }
+  },
+  "crons": [
+    {
+      "path": "/api/maintenance/cron",
+      "schedule": "0 3 * * *"
+    }
+  ]
+}

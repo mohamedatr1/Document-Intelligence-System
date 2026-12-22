@@ -14,8 +14,8 @@ export async function POST(request: Request) {
     const user = rawUser ? assertMfaSatisfied(rawUser) : null;
     if (!user) throw errors.unauthorized();
     if (!roleAtLeast(user.role, "admin")) throw errors.forbidden("Admin role required");
-    const reclaimed = reclaimExpiredLeases(`manual-${user.id}`);
-    recordAudit({
+    const reclaimed = await reclaimExpiredLeases(`manual-${user.id}`);
+    await recordAudit({
       orgId: user.orgId,
       actor: { type: "user", id: user.id },
       action: "queue.leases_reclaimed",

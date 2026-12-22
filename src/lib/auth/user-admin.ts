@@ -43,8 +43,8 @@ async function validateNewPassword(password: string): Promise<string> {
   return hashPassword(password);
 }
 
-function targetUser(orgId: string, userId: string) {
-  const row = one<{ id: string; org_id: string; email: string; name: string; role: Role; is_active: number }>(
+async function targetUser(orgId: string, userId: string) {
+  const row = await one<{ id: string; org_id: string; email: string; name: string; role: Role; is_active: number }>(
     "SELECT id, org_id, email, name, role, is_active FROM users WHERE id = ? AND org_id = ?",
     userId, orgId,
   );
@@ -52,10 +52,10 @@ function targetUser(orgId: string, userId: string) {
   return row;
 }
 
-function activeOwnerCount(orgId: string, excludeUserId?: string): number {
+async function activeOwnerCount(orgId: string, excludeUserId?: string): Promise<number> {
   const row = excludeUserId
-    ? one<{ c: number }>("SELECT COUNT(*) c FROM users WHERE org_id=? AND role='owner' AND is_active=1 AND id<>?", orgId, excludeUserId)
-    : one<{ c: number }>("SELECT COUNT(*) c FROM users WHERE org_id=? AND role='owner' AND is_active=1", orgId);
+    ? await one<{ c: number }>("SELECT COUNT(*) c FROM users WHERE org_id=? AND role='owner' AND is_active=1 AND id<>?", orgId, excludeUserId)
+    : await one<{ c: number }>("SELECT COUNT(*) c FROM users WHERE org_id=? AND role='owner' AND is_active=1", orgId);
   return row?.c ?? 0;
 }
 
@@ -71,16 +71,16 @@ export async function createUser(
   const password = input.password ?? generateTemporaryPassword();
   const passwordHash = await validateNewPassword(password);
 
-  const existing = one<{ id: string }>("SELECT id FROM users WHERE org_id = ? AND lower(email) = lower(?)", actor.orgId, email);
+  const existing = await one<{ id: string }>("SELECT id FROM users WHERE org_id = ? AND lower(email) = lower(?)", actor.orgId, email);
   if (existing) throw errors.conflict("A user with this email already exists in this organisation");
 
   const id = newId("usr");
   const now = nowIso();
-  run(
+  await run(
     "INSERT INTO users (id, org_id, email, name, password_hash, role, is_active, must_change_password, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
     id, actor.orgId, email, name, passwordHash, role, 1, 1, now,
   );
-  recordAudit({
+  await recordAudit({
     orgId: actor.orgId,
     actor: { type: "user", id: actor.id },
     action: "user.created",
@@ -91,16 +91,16 @@ export async function createUser(
   return { id, email, name, role, ...(generated ? { temporaryPassword: password } : {}) };
 }
 
-export function setUserActive(actor: AuthUser, userId: string, active: boolean): { id: string; isActive: boolean } {
+export async function setUserActive(actor: AuthUser, userId: string, active: boolean): Promise<{ id: string; isActive: boolean }> {
   requireAdmin(actor);
-  const target = targetUser(actor.orgId, userId);
+  const target = await targetUser(actor.orgId, userId);
   if (!active && target.id === actor.id) throw errors.validation("You cannot disable your own account");
-  if (!active && target.role === "owner" && target.is_active === 1 && activeOwnerCount(actor.orgId, target.id) === 0) {
+  if (!active && target.role === "owner" && target.is_active === 1 && (await activeOwnerCount(actor.orgId, target.id)) === 0) {
     throw errors.validation("At least one active owner must remain");
   }
-  run("UPDATE users SET is_active=? WHERE id=? AND org_id=?", active ? 1 : 0, target.id, actor.orgId);
-  if (!active) revokeUserSessions(target.id);
-  recordAudit({
+  await run("UPDATE users SET is_active=? WHERE id=? AND org_id=?", active ? 1 : 0, target.id, actor.orgId);
+  if (!active) await revokeUserSessions(target.id);
+  await recordAudit({
     orgId: actor.orgId,
     actor: { type: "user", id: actor.id },
     action: active ? "user.enabled" : "user.disabled",
@@ -111,18 +111,18 @@ export function setUserActive(actor: AuthUser, userId: string, active: boolean):
   return { id: target.id, isActive: active };
 }
 
-export function setUserRole(actor: AuthUser, userId: string, roleInput: Role): { id: string; role: Role } {
+export async function setUserRole(actor: AuthUser, userId: string, roleInput: Role): Promise<{ id: string; role: Role }> {
   requireAdmin(actor);
   const role = validateRole(roleInput);
-  const target = targetUser(actor.orgId, userId);
+  const target = await targetUser(actor.orgId, userId);
   if (target.id === actor.id && role !== "owner") {
     throw errors.validation("Owners cannot demote their own account");
   }
-  if (target.role === "owner" && role !== "owner" && target.is_active === 1 && activeOwnerCount(actor.orgId, target.id) === 0) {
+  if (target.role === "owner" && role !== "owner" && target.is_active === 1 && (await activeOwnerCount(actor.orgId, target.id)) === 0) {
     throw errors.validation("At least one active owner must remain");
   }
-  run("UPDATE users SET role=? WHERE id=? AND org_id=?", role, target.id, actor.orgId);
-  recordAudit({
+  await run("UPDATE users SET role=? WHERE id=? AND org_id=?", role, target.id, actor.orgId);
+  await recordAudit({
     orgId: actor.orgId,
     actor: { type: "user", id: actor.id },
     action: "user.role_changed",
@@ -139,16 +139,16 @@ export async function resetUserPassword(
   suppliedPassword?: string,
 ): Promise<{ id: string; temporaryPassword?: string }> {
   requireAdmin(actor);
-  const target = targetUser(actor.orgId, userId);
+  const target = await targetUser(actor.orgId, userId);
   const generated = !suppliedPassword;
   const password = suppliedPassword ?? generateTemporaryPassword();
   const passwordHash = await validateNewPassword(password);
 
-  withTransaction(() => {
-    run("UPDATE users SET password_hash=?, must_change_password=1 WHERE id=? AND org_id=?", passwordHash, target.id, actor.orgId);
+  await withTransaction(async () => {
+    await run("UPDATE users SET password_hash=?, must_change_password=1 WHERE id=? AND org_id=?", passwordHash, target.id, actor.orgId);
   });
-  revokeUserSessions(target.id);
-  recordAudit({
+  await revokeUserSessions(target.id);
+  await recordAudit({
     orgId: actor.orgId,
     actor: { type: "user", id: actor.id },
     action: "user.password_reset",
@@ -160,16 +160,16 @@ export async function resetUserPassword(
 }
 
 export async function changeOwnPassword(actor: AuthUser, currentPassword: string, newPassword: string): Promise<{ ok: true }> {
-  const row = one<{ password_hash: string }>("SELECT password_hash FROM users WHERE id = ? AND org_id = ?", actor.id, actor.orgId);
+  const row = await one<{ password_hash: string }>("SELECT password_hash FROM users WHERE id = ? AND org_id = ?", actor.id, actor.orgId);
   if (!row) throw errors.notFound("User not found");
   if (!(await verifyPassword(currentPassword, row.password_hash))) {
     throw errors.validation("Current password is incorrect");
   }
   if (newPassword === currentPassword) throw errors.validation("New password must be different from the current password");
   const passwordHash = await validateNewPassword(newPassword);
-  run("UPDATE users SET password_hash=?, must_change_password=0 WHERE id=? AND org_id=?", passwordHash, actor.id, actor.orgId);
-  revokeUserSessions(actor.id, actor.sessionId);
-  recordAudit({
+  await run("UPDATE users SET password_hash=?, must_change_password=0 WHERE id=? AND org_id=?", passwordHash, actor.id, actor.orgId);
+  await revokeUserSessions(actor.id, actor.sessionId);
+  await recordAudit({
     orgId: actor.orgId,
     actor: { type: "user", id: actor.id },
     action: "user.password_changed",

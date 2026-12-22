@@ -11,7 +11,7 @@ export async function POST(request: Request) {
     if (!user) throw errors.unauthorized();
     const body = await readJson<{ code?: string }>(request, 32_000);
     if (!body.code) throw errors.validation("Authenticator or recovery code is required");
-    return json(verifyMfaForSession(user.sessionId, user.id, user.orgId, body.code));
+    return json(await verifyMfaForSession(user.sessionId, user.id, user.orgId, body.code));
   } catch (err) {
     return errorResponse(err);
   }

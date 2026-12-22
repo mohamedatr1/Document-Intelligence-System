@@ -18,7 +18,7 @@ export async function PATCH(request: Request, ctx: { params: Promise<{ id: strin
     if (action !== "approve" && action !== "reject" && action !== "correct") {
       throw errors.validation("action must be one of approve, reject, correct");
     }
-    const result = applyFieldDecision({
+    const result = await applyFieldDecision({
       orgId: user.orgId,
       user,
       fieldId: id,

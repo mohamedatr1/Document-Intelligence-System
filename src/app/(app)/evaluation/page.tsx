@@ -21,11 +21,11 @@ export default async function EvaluationPage() {
   const manifest = fs.existsSync(manifestPath) ? safeJsonParse<Manifest | null>(fs.readFileSync(manifestPath, "utf8"), null) : null;
 
   const runs = roleAtLeast(user.role, "admin")
-    ? all<{
+    ? await all<{
       id: string; dataset_key: string; dataset_hash: string; provider: string; model: string; status: string;
       cases_total: number; cases_completed: number; metrics_json: string | null; started_at: string; finished_at: string | null; error: string | null;
     }>("SELECT id, dataset_key, dataset_hash, provider, model, status, cases_total, cases_completed, metrics_json, started_at, finished_at, error FROM evaluation_runs WHERE org_id = (SELECT id FROM orgs WHERE slug = 'eval-lab') OR org_id = ? ORDER BY started_at DESC LIMIT 20", user.orgId)
-    : all<{
+    : await all<{
       id: string; dataset_key: string; dataset_hash: string; provider: string; model: string; status: string;
       cases_total: number; cases_completed: number; metrics_json: string | null; started_at: string; finished_at: string | null; error: string | null;
     }>("SELECT id, dataset_key, dataset_hash, provider, model, status, cases_total, cases_completed, metrics_json, started_at, finished_at, error FROM evaluation_runs WHERE org_id = ? ORDER BY started_at DESC LIMIT 20", user.orgId);

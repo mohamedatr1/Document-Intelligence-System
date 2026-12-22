@@ -1,4 +1,4 @@
-import { db, run as sqlRun, withTransaction } from "../db/client";
+import { all, one, run as sqlRun, withTransaction } from "../db/client";
 import type { PageText } from "../documents/layout";
 import { newId, nowIso } from "../util";
 import { getProvider } from "./providers/registry";
@@ -211,14 +211,16 @@ export async function runExtraction(params: {
   // A stage retry after a successful extraction must reuse the committed result.
   // Deleting and recreating fields here would cascade into review decisions and
   // destroy the human audit trail for corrections made in the interim.
-  const existingRun = db.prepare(
+  const existingRun = await one<{ id: string; status: ExtractionPersistResult["status"] }>(
     "SELECT id, status FROM extraction_runs WHERE pipeline_run_id = ? AND status IN ('succeeded','abstained') ORDER BY created_at DESC LIMIT 1",
-  ).get(params.pipelineRunId) as { id: string; status: ExtractionPersistResult["status"] } | undefined;
+    params.pipelineRunId,
+  );
   if (existingRun) {
-    const counts = db.prepare(
+    const counts = (await one<{ total: number; supported: number | null }>(
       `SELECT COUNT(*) total, SUM(CASE WHEN evidence_status='supported' THEN 1 ELSE 0 END) supported
        FROM extracted_fields WHERE extraction_run_id = ?`,
-    ).get(existingRun.id) as { total: number; supported: number | null };
+      existingRun.id,
+    ))!;
     return {
       extractionRunId: existingRun.id,
       status: existingRun.status,
@@ -242,7 +244,7 @@ export async function runExtraction(params: {
     });
   } catch (err) {
     const extractionRunId = newId("xrun");
-    sqlRun(
+    await sqlRun(
       `INSERT INTO extraction_runs (id, org_id, pipeline_run_id, document_version_id, provider, model, prompt_version, schema_key,
         status, raw_response, diagnostics_json, latency_ms, created_at, error)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -312,15 +314,15 @@ export async function runExtraction(params: {
   const extractionRunId = newId("xrun");
   const createdAt = nowIso();
 
-  withTransaction(() => {
+  await withTransaction(async () => {
     // Re-running a stage must replace its own outputs, never duplicate them.
-    const existing = db.prepare("SELECT id FROM extraction_runs WHERE pipeline_run_id = ?").all(params.pipelineRunId) as { id: string }[];
+    const existing = await all<{ id: string }>("SELECT id FROM extraction_runs WHERE pipeline_run_id = ?", params.pipelineRunId);
     for (const row of existing) {
-      db.prepare("DELETE FROM extracted_fields WHERE extraction_run_id = ?").run(row.id);
-      db.prepare("DELETE FROM extraction_runs WHERE id = ?").run(row.id);
+      await sqlRun("DELETE FROM extracted_fields WHERE extraction_run_id = ?", row.id);
+      await sqlRun("DELETE FROM extraction_runs WHERE id = ?", row.id);
     }
 
-    sqlRun(
+    await sqlRun(
       `INSERT INTO extraction_runs (id, org_id, pipeline_run_id, document_version_id, provider, model, prompt_version, schema_key,
         status, raw_response, parsed_json, diagnostics_json, tokens_in, tokens_out, cost_usd, latency_ms, created_at, error)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -343,7 +345,7 @@ export async function runExtraction(params: {
       const now = nowIso();
       const evidenceStatus = field.association.status;
       const needsReview = field.validationStatus !== "valid" || evidenceStatus !== "supported";
-      sqlRun(
+      await sqlRun(
         `INSERT INTO extracted_fields (id, org_id, document_id, document_version_id, pipeline_run_id, extraction_run_id, group_key,
           field_path, label, data_type, value_text, value_json, normalized_text, normalized_json, confidence, method,
           evidence_status, validation_status, status, is_required, created_at, updated_at)
@@ -362,7 +364,7 @@ export async function runExtraction(params: {
 
       if (field.association.evidence) {
         const ev = field.association.evidence;
-        sqlRun(
+        await sqlRun(
           `INSERT INTO field_evidence (id, org_id, field_id, document_version_id, page_no, snippet, bbox_json, char_start, char_end,
             source_kind, method, confidence, verified, created_at)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,

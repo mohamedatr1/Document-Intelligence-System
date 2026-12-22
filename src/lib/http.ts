@@ -61,19 +61,19 @@ export function assertContentLength(request: Request, maxBytes: number): void {
  * Durable fixed-window rate limiter persisted in SQLite.
  * Shared across processes and restarts (single-host deployment contract).
  */
-export function rateLimit(key: string, limit: number, windowMs: number): void {
+export async function rateLimit(key: string, limit: number, windowMs: number): Promise<void> {
   const boundedKey = key.slice(0, 160);
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
   const windowStart = new Date(Math.floor(now / windowMs) * windowMs).toISOString();
 
-  const result = withTransaction(() => {
-    const row = one<{ count: number; window_start: string }>(
+  const result = await withTransaction(async () => {
+    const row = await one<{ count: number; window_start: string }>(
       "SELECT count, window_start FROM rate_limits WHERE bucket_key = ?",
       boundedKey,
     );
     if (!row || row.window_start !== windowStart) {
-      run(
+      await run(
         `INSERT INTO rate_limits (bucket_key, window_start, count, updated_at)
          VALUES (?,?,1,?)
          ON CONFLICT(bucket_key) DO UPDATE SET window_start=excluded.window_start, count=1, updated_at=excluded.updated_at`,
@@ -82,7 +82,7 @@ export function rateLimit(key: string, limit: number, windowMs: number): void {
       return { count: 1, resetAt: now + windowMs };
     }
     const count = row.count + 1;
-    run("UPDATE rate_limits SET count=?, updated_at=? WHERE bucket_key=?", count, nowIso, boundedKey);
+    await run("UPDATE rate_limits SET count=?, updated_at=? WHERE bucket_key=?", count, nowIso, boundedKey);
     return { count, resetAt: new Date(row.window_start).getTime() + windowMs };
   });
 
@@ -91,9 +91,9 @@ export function rateLimit(key: string, limit: number, windowMs: number): void {
   }
 }
 
-export function pruneRateLimits(olderThanMs = 24 * 3600_000): number {
+export async function pruneRateLimits(olderThanMs = 24 * 3600_000): Promise<number> {
   const cutoff = new Date(Date.now() - olderThanMs).toISOString();
-  return run("DELETE FROM rate_limits WHERE updated_at < ?", cutoff).changes;
+  return (await run("DELETE FROM rate_limits WHERE updated_at < ?", cutoff)).changes;
 }
 
 export async function readJson<T>(request: Request, maxBytes = 1_000_000): Promise<T> {

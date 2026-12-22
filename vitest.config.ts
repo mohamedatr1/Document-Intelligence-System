@@ -21,6 +21,8 @@ export default defineConfig({
       // `npm run bench:run -- --provider=...` and `npm run provider:check`.
       DOC_INTEL_EXTRACTION_PROVIDER: "heuristic",
       DOC_INTEL_LIVE_MODEL_VERIFIED: "false",
+      DOC_INTEL_BLOB_DRIVER: "local",
+      DOC_INTEL_QUEUE_MODE: "inline",
     },
     include: ["tests/**/*.test.ts"],
     exclude: ["tests/e2e/**"],

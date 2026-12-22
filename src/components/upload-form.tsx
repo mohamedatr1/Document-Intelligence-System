@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
+import { upload } from "@vercel/blob/client";
 
 type IngestResult = {
   fileName: string;
@@ -14,7 +15,7 @@ type IngestResult = {
   status?: string;
 };
 
-export function UploadForm({ documents }: { documents: { id: string; title: string; version: number }[] }) {
+export function UploadForm({ orgId, documents }: { orgId: string; documents: { id: string; title: string; version: number }[] }) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
@@ -45,12 +46,51 @@ export function UploadForm({ documents }: { documents: { id: string; title: stri
     setError(null);
     setResults(null);
     try {
-      const form = new FormData();
-      for (const file of files) form.append("files", file);
-      if (note.trim()) form.append("note", note.trim());
-      if (newVersionOf) form.append("newVersionOf", newVersionOf);
-      const res = await fetch("/api/documents", { method: "POST", body: form });
-      const data = (await res.json()) as { results?: IngestResult[]; error?: { message?: string } };
+      const DIRECT_THRESHOLD = 3.5 * 1024 * 1024;
+      const useDirectUpload = files.some((file) => file.size > DIRECT_THRESHOLD);
+      let data: { results?: IngestResult[]; error?: { message?: string } };
+      let res: Response;
+      if (useDirectUpload) {
+        const uploads: { pathname: string; fileName: string; mime: string }[] = [];
+        const rejected: IngestResult[] = [];
+        for (const file of files) {
+          if (file.size > 25 * 1024 * 1024) {
+            rejected.push({ fileName: file.name, ok: false, error: "File exceeds 25 MB limit" });
+            continue;
+          }
+          const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80) || "upload";
+          const unique = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+          try {
+            const blob = await upload(`uploads/${orgId}/${unique}-${safe}`, file, {
+              access: "private",
+              handleUploadUrl: "/api/blob/upload",
+              contentType: file.type,
+              multipart: true,
+            });
+            uploads.push({ pathname: blob.pathname, fileName: file.name, mime: file.type });
+          } catch (err) {
+            rejected.push({ fileName: file.name, ok: false, error: err instanceof Error ? err.message : "Direct upload failed" });
+          }
+        }
+        res = await fetch("/api/documents", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            uploads,
+            ...(note.trim() ? { note: note.trim() } : {}),
+            ...(newVersionOf ? { newVersionOf } : {}),
+          }),
+        });
+        data = (await res.json()) as { results?: IngestResult[]; error?: { message?: string } };
+        if (rejected.length) data.results = [...(data.results ?? []), ...rejected];
+      } else {
+        const form = new FormData();
+        for (const file of files) form.append("files", file);
+        if (note.trim()) form.append("note", note.trim());
+        if (newVersionOf) form.append("newVersionOf", newVersionOf);
+        res = await fetch("/api/documents", { method: "POST", body: form });
+        data = (await res.json()) as { results?: IngestResult[]; error?: { message?: string } };
+      }
       if (data.results?.length) {
         setResults(data.results);
         setFiles([]);

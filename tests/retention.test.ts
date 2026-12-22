@@ -11,7 +11,7 @@ let org: TestOrg;
 beforeAll(async () => {
   const seeded = await setup();
   org = seeded.northwind;
-  clearOrgDocuments(org.orgId);
+  await clearOrgDocuments(org.orgId);
 });
 
 describe("retention and deletion", () => {
@@ -23,25 +23,25 @@ describe("retention and deletion", () => {
     });
     await drainRun(ingest.pipelineRunId!, 60_000);
 
-    run("UPDATE documents SET deleted_at = ?, status='deleted' WHERE id = ?", new Date().toISOString(), ingest.documentId);
-    const visible = one<{ id: string }>("SELECT id FROM documents WHERE id = ? AND deleted_at IS NULL", ingest.documentId);
+    await run("UPDATE documents SET deleted_at = ?, status='deleted' WHERE id = ?", new Date().toISOString(), ingest.documentId);
+    const visible = await one<{ id: string }>("SELECT id FROM documents WHERE id = ? AND deleted_at IS NULL", ingest.documentId);
     expect(visible).toBeUndefined();
-    const stillThere = one<{ id: string }>("SELECT id FROM documents WHERE id = ?", ingest.documentId);
+    const stillThere = await one<{ id: string }>("SELECT id FROM documents WHERE id = ?", ingest.documentId);
     expect(stillThere?.id).toBe(ingest.documentId);
 
-    runRetention();
-    const afterRecentDelete = one<{ id: string }>("SELECT id FROM documents WHERE id = ?", ingest.documentId);
+    await runRetention();
+    const afterRecentDelete = await one<{ id: string }>("SELECT id FROM documents WHERE id = ?", ingest.documentId);
     expect(afterRecentDelete?.id).toBe(ingest.documentId);
 
     // Backdate beyond the 365-day default policy.
-    run("UPDATE documents SET deleted_at = ? WHERE id = ?", new Date(Date.now() - 400 * 24 * 3600 * 1000).toISOString(), ingest.documentId);
-    const reports = runRetention();
+    await run("UPDATE documents SET deleted_at = ? WHERE id = ?", new Date(Date.now() - 400 * 24 * 3600 * 1000).toISOString(), ingest.documentId);
+    const reports = await runRetention();
     expect(reports.some((r) => r.orgId === org.orgId && r.purgedDocuments >= 1)).toBe(true);
-    const purged = one<{ id: string }>("SELECT id FROM documents WHERE id = ?", ingest.documentId);
+    const purged = await one<{ id: string }>("SELECT id FROM documents WHERE id = ?", ingest.documentId);
     expect(purged).toBeUndefined();
-    const versions = one<{ c: number }>("SELECT COUNT(*) c FROM document_versions WHERE document_id = ?", ingest.documentId);
+    const versions = await one<{ c: number }>("SELECT COUNT(*) c FROM document_versions WHERE document_id = ?", ingest.documentId);
     expect(versions?.c).toBe(0);
-    const audit = one<{ c: number }>("SELECT COUNT(*) c FROM audit_events WHERE entity_id = ? AND action = 'document.purged'", ingest.documentId);
+    const audit = await one<{ c: number }>("SELECT COUNT(*) c FROM audit_events WHERE entity_id = ? AND action = 'document.purged'", ingest.documentId);
     expect(audit?.c).toBe(1);
   }, 180_000);
 });

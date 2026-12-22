@@ -31,24 +31,24 @@ export default async function DocumentPage(props: {
   const tab = typeof sp.tab === "string" && TABS.some(([k]) => k === sp.tab) ? sp.tab : "review";
   const fieldParam = typeof sp.field === "string" ? sp.field : undefined;
 
-  const detail = getDocumentDetail(user.orgId, id);
+  const detail = await getDocumentDetail(user.orgId, id);
   if (!detail) notFound();
 
   const { doc, currentVersion, run, pages, fields, validations, decisions, approvals, audit, versions, runs } = detail;
-  const readiness = approvalReadiness(user.orgId, doc.id);
-  const jobs = listDocJobs(user.orgId, doc.id);
+  const readiness = await approvalReadiness(user.orgId, doc.id);
+  const jobs = await listDocJobs(user.orgId, doc.id);
   const activeRun = runs.find((r) => r.status === "queued" || r.status === "running");
   const canReview = roleAtLeast(user.role, "reviewer");
   const canAdmin = roleAtLeast(user.role, "admin");
 
-  const uploader = one<{ name: string }>("SELECT name FROM users WHERE id = ?", doc.created_by);
-  const approver = doc.approved_by ? one<{ name: string }>("SELECT name FROM users WHERE id = ?", doc.approved_by) : undefined;
+  const uploader = await one<{ name: string }>("SELECT name FROM users WHERE id = ?", doc.created_by);
+  const approver = doc.approved_by ? await one<{ name: string }>("SELECT name FROM users WHERE id = ?", doc.approved_by) : undefined;
   const classification = run?.classification_json ? safeJsonParse<{ confidence?: number; abstained?: boolean; candidates?: { category: string; score: number; evidence: string[] }[] }>(run.classification_json, {}) : null;
   const latestApproval = approvals.find((a) => !a.revoked_at);
   const failedValidations = validations.filter((v) => !v.passed);
   const passedValidations = validations.filter((v) => v.passed);
   const jobAttempts = tab === "history"
-    ? listJobAttemptsForJobs(jobs.filter((j) => ["failed", "dead", "done"].includes(j.status)).map((j) => j.id))
+    ? await listJobAttemptsForJobs(jobs.filter((j) => ["failed", "dead", "done"].includes(j.status)).map((j) => j.id))
     : new Map<string, { attempt_no: number; status: string; error: string | null; started_at: string; finished_at: string | null; duration_ms: number | null; worker_id: string }[]>();
 
   return (

@@ -9,9 +9,13 @@ let workerPromise: Promise<TesseractWorker> | null = null;
 let queue: Promise<unknown> = Promise.resolve();
 
 function tessdataDir(): string {
-  const dir = path.resolve(process.cwd(), "data", "tessdata");
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
+  const bundled = process.env.VERCEL
+    ? path.resolve(/* turbopackIgnore: true */ process.cwd(), "assets", "tessdata")
+    : path.resolve(/* turbopackIgnore: true */ process.cwd(), "assets", "tessdata");
+  const local = path.resolve(/* turbopackIgnore: true */ process.cwd(), "data", "tessdata");
+  if (fs.existsSync(bundled)) return bundled;
+  fs.mkdirSync(local, { recursive: true });
+  return local;
 }
 
 export function ocrLanguages(): string {

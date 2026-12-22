@@ -12,7 +12,7 @@ export async function GET(_request: Request, ctx: { params: Promise<{ id: string
     const principal = await requireApiKey(_request);
     requireApiScope(principal, "read");
     const { id } = await ctx.params;
-    const detail = getDocumentDetail(principal.orgId, id);
+    const detail = await getDocumentDetail(principal.orgId, id);
     if (!detail) throw errors.notFound("Document not found");
     return json({
       document: {
