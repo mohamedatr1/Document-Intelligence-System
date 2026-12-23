@@ -5,8 +5,8 @@ import { parseAmount, parseDateValue } from "../normalize";
 
 const LABELS = {
   invoice_number: ["invoice\\s*(?:no\\.?|number|nr\\.?|#)", "invoice\\s*#", "rechnungs?\\s*(?:nummer|nr\\.?|no\\.?)", "facture\\s*(?:n[°o]?|num[eé]ro|number)", "factura\\s*(?:n[°o]?|n[uú]mero)", "beleg\\s*nr\\.?", "reference\\s*(?:no\\.?|number)"],
-  supplier: ["supplier", "vendor", "seller", "from", "issued by", "aussteller", "lieferant", "fournisseur", "proveedor", "rechnungssteller", "facturer\\s*[àa]", "vendeur", "émetteur", "emetteur"],
-  customer: ["bill\\s*to", "billed\\s*to", "customer", "client", "invoice\\s*to", "sold\\s*to", "rechnungsempfänger", "rechnungsempfaenger", "destinataire", "cliente", "kunde", "envoyer\\s*[àa]", "livrer\\s*[àa]", "exp[ée]dier\\s*[àa]"],
+  supplier: ["supplier", "vendor", "seller", "from", "issued by", "aussteller", "lieferant", "fournisseur", "proveedor", "rechnungssteller", "vendeur", "émetteur", "emetteur"],
+  customer: ["bill\\s*to", "billed\\s*to", "customer", "client", "invoice\\s*to", "sold\\s*to", "rechnungsempfänger", "rechnungsempfaenger", "destinataire", "cliente", "kunde", "facturer\\s*[àa]", "factur[ée]\\s*[àa]"],
   issue_date: ["invoice\\s*date", "issue\\s*date", "date\\s*of\\s*issue", "date", "datum", "rechnungsdatum", "date\\s*de\\s*facture", "fecha\\s*de\\s*emisión", "fecha"],
   due_date: ["payment\\s*due", "due\\s*date", "due", "fällig(?:keitsdatum)?", "faellig(?:keitsdatum)?", "échéance", "echeance", "date\\s*d'échéance", "fecha\\s*de\\s*vencimiento", "vencimiento"],
   subtotal: ["sub\\s*total", "subtotal", "net\\s*(?:amount|total)", "nettobetrag", "netto", "zwischensumme", "sous-total", "base\\s*imponible", "total\\s*h\\.?t\\.?", "montant\\s*h\\.?t\\.?", "total\\s*hors\\s*taxe"],
@@ -336,10 +336,19 @@ export const heuristicProvider: ExtractionProvider = {
     void requiredPathsPresent();
 
     const push = (p: FieldProposal | null) => { if (p) fields.push(p); };
+    const isTabularSource = pages.length > 0 && pages.every((page) => page.source === "tabular");
 
     if (type === "invoice") {
       push(textProposal("invoice_number", pages, LABELS.invoice_number, 0.9));
-      push(textProposal("supplier_name", pages, LABELS.supplier, 0.88, () => issuerNameFromTop(pages) ?? companyNameFromTop(pages)));
+      // Spreadsheet forms are structured: never guess the issuer from an arbitrary top cell.
+      // If no supplier label exists, leave it missing so a human can fill it explicitly.
+      push(textProposal(
+        "supplier_name",
+        pages,
+        LABELS.supplier,
+        0.88,
+        isTabularSource ? undefined : () => issuerNameFromTop(pages) ?? companyNameFromTop(pages),
+      ));
       push(textProposal("customer_name", pages, LABELS.customer, 0.85));
       push(dateProposal("issue_date", pages, LABELS.issue_date, 0.88, true));
       push(dateProposal("due_date", pages, LABELS.due_date, 0.82, false));

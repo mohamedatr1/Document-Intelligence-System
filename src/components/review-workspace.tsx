@@ -129,6 +129,16 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
   const page = pages.find((p) => p.pageNo === pageNo) ?? pages[0];
   const pageCount = pages.length;
 
+  const tableHighlights = useMemo(() => {
+    if (!page?.table) return [];
+    const source = showAllEvidence
+      ? fields.flatMap((field) => field.evidence)
+      : selected?.evidence ?? [];
+    return source
+      .filter((evidence) => evidence.pageNo === page.pageNo)
+      .map((evidence) => ({ snippet: evidence.snippet, bbox: evidence.bbox }));
+  }, [page, selected, fields, showAllEvidence]);
+
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
       <section aria-label="Document viewer" className="card overflow-hidden">
@@ -148,8 +158,15 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
                   All evidence
                 </button>
               </>
+            ) : page?.table ? (
+              <>
+                <span className="chip chip-neutral">Table view</span>
+                <button type="button" className={`btn btn-sm ${showAllEvidence ? "btn-primary" : ""}`} onClick={() => setShowAllEvidence((v) => !v)} aria-pressed={showAllEvidence}>
+                  All evidence
+                </button>
+              </>
             ) : (
-              <span className="chip chip-neutral">{page?.table ? "Table view" : "Text view"}</span>
+              <span className="chip chip-neutral">Text view</span>
             )}
           </div>
         </div>
@@ -164,7 +181,9 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
                     className="pointer-events-none absolute rounded-[2px] border-2 border-[#1f6f5c] bg-[#1f6f5c]/15"
                     style={{ left: `${(box.bbox!.x) * 100}%`, top: `${(box.bbox!.y) * 100}%`, width: `${box.bbox!.w * 100}%`, height: `${box.bbox!.h * 100}%` }}
                     title={box.label}
-                  />
+                  >
+                    <span className="absolute -left-1 -top-1 h-2.5 w-2.5 rounded-full bg-[#1f6f5c] ring-2 ring-white shadow" />
+                  </span>
                 ))}
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -176,7 +195,7 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
               </div>
             ) : page.table ? (
               <div className="mx-auto w-full max-w-5xl">
-                <TablePreviewPanel table={page.table} />
+                <TablePreviewPanel table={page.table} highlights={tableHighlights} />
               </div>
             ) : (
               <div className="mx-auto w-full max-w-4xl rounded-md border border-ink-200 bg-white p-4">

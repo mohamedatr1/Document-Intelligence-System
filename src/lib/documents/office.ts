@@ -232,6 +232,11 @@ export type XlsxCell = {
   raw: string;
   kind: TableCellKind;
   bold: boolean;
+  italic?: boolean;
+  fontSize?: number;
+  align?: "left" | "center" | "right";
+  colSpan?: number;
+  rowSpan?: number;
 };
 
 export type XlsxRow = {
@@ -243,6 +248,8 @@ export type XlsxSheet = {
   name: string;
   /** Excel column letters for the trimmed used column range (e.g. B, C, D…). */
   columnLabels: string[];
+  /** Column widths in Excel character units, aligned to columnLabels. */
+  columnWidths: number[];
   rows: XlsxRow[];
   formulaCount: number;
 };
@@ -357,12 +364,19 @@ function parseFormatSpec(numFmtId: number, formatCode: string | null): FormatSpe
   };
 }
 
-type StyledFormat = FormatSpec & { bold: boolean };
+type StyledFormat = FormatSpec & {
+  bold: boolean;
+  italic: boolean;
+  fontSize: number;
+  align?: "left" | "center" | "right";
+};
 
 type StyleTable = {
   xfs: StyledFormat[];
   date1904: boolean;
 };
+
+type ParsedFont = { bold: boolean; italic: boolean; fontSize: number };
 
 function parseStyles(xml: string | null, parser: XMLParser): Pick<StyleTable, "xfs"> {
   if (!xml) return { xfs: [] };
@@ -383,24 +397,43 @@ function parseStyles(xml: string | null, parser: XMLParser): Pick<StyleTable, "x
     if (Number.isFinite(id)) customFormats.set(id, String(node["@_formatCode"] ?? ""));
   }
 
-  const fonts: boolean[] = [];
+  const fonts: ParsedFont[] = [];
   const fontsContainer = root.fonts as Record<string, unknown> | undefined;
   for (const node of asArray(fontsContainer?.font as Record<string, unknown>[] | Record<string, unknown> | undefined)) {
-    if (!node || typeof node !== "object") { fonts.push(false); continue; }
-    fonts.push(node.b !== undefined);
+    if (!node || typeof node !== "object") { fonts.push({ bold: false, italic: false, fontSize: 11 }); continue; }
+    let fontSize = 11;
+    const sz = node.sz as Record<string, unknown> | string | number | undefined;
+    if (sz && typeof sz === "object") {
+      const parsedSize = Number((sz as Record<string, unknown>)["@_val"]);
+      if (Number.isFinite(parsedSize) && parsedSize > 0) fontSize = parsedSize;
+    } else if (typeof sz === "string" || typeof sz === "number") {
+      const parsedSize = Number(sz);
+      if (Number.isFinite(parsedSize) && parsedSize > 0) fontSize = parsedSize;
+    }
+    fonts.push({ bold: node.b !== undefined, italic: node.i !== undefined, fontSize });
   }
 
   const xfs: StyledFormat[] = [];
   const xfContainer = root.cellXfs as Record<string, unknown> | undefined;
   for (const node of asArray(xfContainer?.xf as Record<string, unknown>[] | Record<string, unknown> | undefined)) {
     if (!node || typeof node !== "object") {
-      xfs.push({ ...DEFAULT_FORMAT, bold: false });
+      xfs.push({ ...DEFAULT_FORMAT, bold: false, italic: false, fontSize: 11 });
       continue;
     }
     const numFmtId = Number(node["@_numFmtId"] ?? 0);
     const fontId = Number(node["@_fontId"] ?? 0);
+    const font = fonts[fontId] ?? { bold: false, italic: false, fontSize: 11 };
     const formatCode = customFormats.get(numFmtId) ?? BUILTIN_FORMATS[numFmtId] ?? null;
-    xfs.push({ ...parseFormatSpec(Number.isFinite(numFmtId) ? numFmtId : 0, formatCode), bold: Boolean(fonts[fontId]) });
+    const alignment = node.alignment as Record<string, unknown> | undefined;
+    const horizontal = String(alignment?.["@_horizontal"] ?? "");
+    const align = horizontal === "left" || horizontal === "center" || horizontal === "right" ? horizontal : undefined;
+    xfs.push({
+      ...parseFormatSpec(Number.isFinite(numFmtId) ? numFmtId : 0, formatCode),
+      bold: font.bold,
+      italic: font.italic,
+      fontSize: font.fontSize,
+      ...(align ? { align } : {}),
+    });
   }
   return { xfs };
 }
@@ -475,6 +508,15 @@ function collapseCellText(value: string): string {
   return value.replace(/\r?\n/g, " ").replace(/\s+/g, " ").trim();
 }
 
+function styleMeta(style: StyledFormat): Pick<XlsxCell, "bold" | "italic" | "fontSize" | "align"> {
+  return {
+    bold: style.bold,
+    ...(style.italic ? { italic: true } : {}),
+    ...(style.fontSize && style.fontSize !== 11 ? { fontSize: style.fontSize } : {}),
+    ...(style.align ? { align: style.align } : {}),
+  };
+}
+
 function parseXlsxCell(
   cellNode: Record<string, unknown>,
   sharedStrings: string[],
@@ -487,32 +529,32 @@ function parseXlsxCell(
     if (v === undefined || v === null) return "";
     return typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? String(v) : textOfXmlNode(v);
   })();
-  const bold = style.bold;
+  const meta = styleMeta(style);
 
   if (cellType === "s") {
     const index = Number(raw);
     const text = collapseCellText(sharedStrings[index] ?? "");
-    return text ? { text, raw, kind: "text", bold } : null;
+    return text ? { text, raw, kind: "text", ...meta } : null;
   }
   if (cellType === "inlineStr") {
     const text = collapseCellText(textOfXmlNode(cellNode.is));
-    return text ? { text, raw: text, kind: "text", bold } : null;
+    return text ? { text, raw: text, kind: "text", ...meta } : null;
   }
   if (cellType === "str") {
     const text = collapseCellText(raw);
-    return text ? { text, raw, kind: "text", bold } : null;
+    return text ? { text, raw, kind: "text", ...meta } : null;
   }
   if (cellType === "b") {
     const text = raw === "1" || /^true$/i.test(raw) ? "TRUE" : "FALSE";
-    return { text, raw, kind: "boolean", bold };
+    return { text, raw, kind: "boolean", ...meta };
   }
   if (cellType === "e") {
     const text = raw || "#ERROR";
-    return { text, raw, kind: "error", bold };
+    return { text, raw, kind: "error", ...meta };
   }
   if (cellType === "d") {
     const display = isoDateToDisplay(raw);
-    return { text: display ?? collapseCellText(raw), raw, kind: display ? "date" : "text", bold };
+    return { text: display ?? collapseCellText(raw), raw, kind: display ? "date" : "text", ...meta };
   }
 
   const trimmed = raw.trim();
@@ -520,15 +562,15 @@ function parseXlsxCell(
   const numeric = Number(trimmed);
   if (!Number.isFinite(numeric)) {
     const text = collapseCellText(trimmed);
-    return text ? { text, raw, kind: "text", bold } : null;
+    return text ? { text, raw, kind: "text", ...meta } : null;
   }
 
   if (style.kind === "date") {
     const dateText = excelSerialToDate(numeric, date1904, style.time);
-    if (dateText) return { text: dateText, raw, kind: "date", bold };
+    if (dateText) return { text: dateText, raw, kind: "date", ...meta };
   }
   const formatted = formatNumericCell(numeric, style);
-  return { text: formatted.text, raw, kind: formatted.kind, bold };
+  return { text: formatted.text, raw, kind: formatted.kind, ...meta };
 }
 
 function colReferenceToIndex(ref: string): number {
@@ -577,7 +619,7 @@ export async function extractXlsx(bytes: Buffer): Promise<XlsxExtraction> {
 
   const stylesXml = await readEntryText(zip, "xl/styles.xml");
   const styles = parseStyles(stylesXml, parser);
-  const defaultStyle: StyledFormat = { ...DEFAULT_FORMAT, bold: false };
+  const defaultStyle: StyledFormat = { ...DEFAULT_FORMAT, bold: false, italic: false, fontSize: 11 };
 
   const sheetFiles = Object.keys(zip.files)
     .filter((name) => /^xl\/worksheets\/sheet\d+\.xml$/.test(name))
@@ -604,6 +646,32 @@ export async function extractXlsx(bytes: Buffer): Promise<XlsxExtraction> {
     }
     const worksheet = sheetObj.worksheet as Record<string, unknown> | undefined;
     const sheetData = worksheet?.sheetData as Record<string, unknown> | undefined;
+
+    const widthByCol = new Map<number, number>();
+    const colsContainer = worksheet?.cols as Record<string, unknown> | undefined;
+    for (const colNode of asArray(colsContainer?.col as Record<string, unknown>[] | Record<string, unknown> | undefined)) {
+      if (!colNode || typeof colNode !== "object") continue;
+      const min = Number(colNode["@_min"]);
+      const max = Number(colNode["@_max"]);
+      const width = Number(colNode["@_width"]);
+      if (!Number.isFinite(min) || !Number.isFinite(max) || !Number.isFinite(width) || width <= 0) continue;
+      for (let col = min; col <= Math.min(max, MAX_XLSX_COLUMNS); col++) widthByCol.set(col - 1, width);
+    }
+
+    const mergeRanges: { r1: number; c1: number; r2: number; c2: number }[] = [];
+    const mergeContainer = worksheet?.mergeCells as Record<string, unknown> | undefined;
+    for (const mergeNode of asArray(mergeContainer?.mergeCell as Record<string, unknown>[] | Record<string, unknown> | undefined)) {
+      if (!mergeNode || typeof mergeNode !== "object") continue;
+      const ref = String(mergeNode["@_ref"] ?? "");
+      const match = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/i.exec(ref);
+      if (!match) continue;
+      mergeRanges.push({
+        r1: Number(match[2]),
+        c1: colReferenceToIndex(match[1]),
+        r2: Number(match[4]),
+        c2: colReferenceToIndex(match[3]),
+      });
+    }
 
     const parsedRows: { rowNo: number; cells: Map<number, XlsxCell> }[] = [];
     const usedColumns = new Set<number>();
@@ -639,6 +707,7 @@ export async function extractXlsx(bytes: Buffer): Promise<XlsxExtraction> {
     const maxCol = Math.max(...usedColumns);
     const width = maxCol - minCol + 1;
     const columnLabels = Array.from({ length: width }, (_, i) => colIndexToLetters(minCol + i));
+    const columnWidths = Array.from({ length: width }, (_, i) => widthByCol.get(minCol + i) ?? 8.43);
     const rows: XlsxRow[] = parsedRows.map((row) => {
       const cells: (XlsxCell | null)[] = Array.from({ length: width }, () => null);
       for (const [col, cell] of row.cells) {
@@ -647,8 +716,39 @@ export async function extractXlsx(bytes: Buffer): Promise<XlsxExtraction> {
       }
       return { rowNo: row.rowNo, cells };
     });
+
+    if (mergeRanges.length) {
+      const rowIndexByNo = new Map<number, number>();
+      rows.forEach((row, index) => rowIndexByNo.set(row.rowNo, index));
+      for (const merge of mergeRanges) {
+        const anchorRowIndex = rowIndexByNo.get(merge.r1);
+        if (anchorRowIndex === undefined) continue;
+        const anchorColumn = merge.c1 - minCol;
+        if (anchorColumn < 0 || anchorColumn >= width) continue;
+        const anchorCell = rows[anchorRowIndex].cells[anchorColumn];
+        if (!anchorCell) continue;
+        const endColumn = Math.min(width - 1, merge.c2 - minCol);
+        const colSpan = Math.max(1, endColumn - anchorColumn + 1);
+        let rowSpan = 0;
+        for (const [rowNo] of rowIndexByNo) {
+          if (rowNo >= merge.r1 && rowNo <= merge.r2) rowSpan += 1;
+        }
+        if (colSpan > 1) anchorCell.colSpan = colSpan;
+        if (rowSpan > 1) anchorCell.rowSpan = rowSpan;
+        // Covered cells in a merged range carry no independent value (only the top-left cell does).
+        for (const [rowNo, rowIndex] of rowIndexByNo) {
+          if (rowNo < merge.r1 || rowNo > merge.r2) continue;
+          for (let col = merge.c1; col <= Math.min(merge.c2, minCol + width - 1); col++) {
+            if (rowIndex === anchorRowIndex && col === merge.c1) continue;
+            const cellIndex = col - minCol;
+            if (cellIndex >= 0 && cellIndex < width) rows[rowIndex].cells[cellIndex] = null;
+          }
+        }
+      }
+    }
+
     const name = sheetNames[fileIndex] ?? `Sheet ${fileIndex + 1}`;
-    sheets.push({ name, columnLabels, rows, formulaCount });
+    sheets.push({ name, columnLabels, columnWidths, rows, formulaCount });
     totalFormulas += formulaCount;
   }
 

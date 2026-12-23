@@ -63,7 +63,7 @@ function paginateTextLines(rawLines: string[], source: "pdf_text" | "tabular"): 
 type LineSpec = {
   text: string;
   /** Column index for spreadsheet cells; -1 marks a metadata line spanning the full width. */
-  spans: { text: string; relStart: number; relEnd: number; col: number }[];
+  spans: { text: string; relStart: number; relEnd: number; col: number; colSpan: number }[];
 };
 
 function tableRowLineSpec(cells: (TableCellView | null)[], colCount: number): LineSpec | null {
@@ -71,26 +71,29 @@ function tableRowLineSpec(cells: (TableCellView | null)[], colCount: number): Li
   const spans: LineSpec["spans"] = [];
   const limit = Math.min(colCount, cells.length);
   for (let col = 0; col < limit; col++) {
-    const cellText = cells[col]?.text?.trim() ?? "";
+    const cell = cells[col];
+    const cellText = cell?.text?.trim() ?? "";
     if (!cellText) continue;
     if (text.length) text += " | ";
     const relStart = text.length;
     text += cellText;
-    spans.push({ text: cellText, relStart, relEnd: text.length, col });
+    const colSpan = Math.max(1, Math.min(cell?.colSpan ?? 1, colCount - col));
+    spans.push({ text: cellText, relStart, relEnd: text.length, col, colSpan });
   }
   return text ? { text, spans } : null;
 }
 
 function metaLineSpec(text: string): LineSpec {
-  return { text, spans: [{ text, relStart: 0, relEnd: text.length, col: -1 }] };
+  return { text, spans: [{ text, relStart: 0, relEnd: text.length, col: -1, colSpan: 1 }] };
 }
 
-function tableColumnBox(column: number, colCount: number): { x: number; w: number } {
+function tableColumnBox(column: number, colSpan: number, colCount: number): { x: number; w: number } {
   const cols = Math.max(1, colCount);
   const stride = TABLE_WIDTH / cols;
   // Keep a visible gap between spans so positional column splitting detects each cell.
   const gap = Math.min(0.04, stride * 0.35);
-  return { x: TABLE_LEFT + column * stride, w: Math.max(0.001, stride - gap) };
+  const spanWidth = stride * Math.max(1, Math.min(colSpan, cols - column));
+  return { x: TABLE_LEFT + column * stride, w: Math.max(0.001, spanWidth - gap) };
 }
 
 function buildTablePage(pageNo: number, specs: LineSpec[], colCount: number, table: TablePreview): PageText {
@@ -102,7 +105,7 @@ function buildTablePage(pageNo: number, specs: LineSpec[], colCount: number, tab
     pageText += spec.text;
     const y = Math.min(0.94, 0.04 + index * 0.018);
     const spans: TextSpan[] = spec.spans.map((span) => {
-      const box = span.col >= 0 ? tableColumnBox(span.col, colCount) : { x: TABLE_LEFT, w: TABLE_WIDTH };
+      const box = span.col >= 0 ? tableColumnBox(span.col, span.colSpan, colCount) : { x: TABLE_LEFT, w: TABLE_WIDTH };
       return {
         text: span.text,
         start: lineStart + span.relStart,
@@ -198,7 +201,16 @@ async function inspectXlsx(bytes: Buffer): Promise<InspectedDocument> {
     const rows: TableRowView[] = sheet.rows.map((row) => ({
       rowNo: row.rowNo,
       cells: row.cells.map((cell): TableCellView | null => cell
-        ? { text: cell.text, kind: cell.kind, ...(cell.bold ? { bold: true } : {}) }
+        ? {
+          text: cell.text,
+          kind: cell.kind,
+          ...(cell.bold ? { bold: true } : {}),
+          ...(cell.italic ? { italic: true } : {}),
+          ...(cell.fontSize ? { fontSize: cell.fontSize } : {}),
+          ...(cell.align ? { align: cell.align } : {}),
+          ...(cell.colSpan && cell.colSpan > 1 ? { colSpan: cell.colSpan } : {}),
+          ...(cell.rowSpan && cell.rowSpan > 1 ? { rowSpan: cell.rowSpan } : {}),
+        }
         : null),
     }));
     const notes = sheet.formulaCount > 0
@@ -213,6 +225,7 @@ async function inspectXlsx(bytes: Buffer): Promise<InspectedDocument> {
         title: sheet.name,
         columnKind: "spreadsheet",
         columns: sheet.columnLabels,
+        columnWidths: sheet.columnWidths,
         rows: chunk,
         range: { ...range, totalColumns: width },
         ...(notes ? { notes } : {}),

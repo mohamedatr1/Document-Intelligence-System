@@ -6,6 +6,11 @@ export type TableCellView = {
   text: string;
   kind?: TableCellKind;
   bold?: boolean;
+  italic?: boolean;
+  fontSize?: number;
+  align?: "left" | "center" | "right";
+  colSpan?: number;
+  rowSpan?: number;
 };
 
 export type TableRowView = {
@@ -21,6 +26,8 @@ export type TablePreview = {
   /** `spreadsheet` shows column letters (A, B, C…); `header` uses the first CSV row as headers. */
   columnKind: "spreadsheet" | "header";
   columns: string[];
+  /** Relative column widths (Excel character units) for spreadsheet previews. */
+  columnWidths?: number[];
   rows: TableRowView[];
   range: {
     /** 1-based index of the first displayed row within the whole table. */

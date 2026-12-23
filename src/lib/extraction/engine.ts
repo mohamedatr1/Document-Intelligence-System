@@ -296,6 +296,33 @@ export async function runExtraction(params: {
 
   const providerIsModel = provider.info.live;
   const built = buildNormalizedFields(params.schema, proposal.fields, params.pages, providerIsModel);
+  // Structured spreadsheets are often templates with a missing required block (e.g. no issuer
+  // label). Keep those required paths visible as empty review items so a human can fill them
+  // explicitly instead of guessing a wrong value from nearby cells.
+  const missingRequiredFields: string[] = [];
+  if (params.pages.length > 0 && params.pages.every((page) => page.source === "tabular")) {
+    for (const def of params.schema.fields) {
+      if (!def.required || def.type === "object_list") continue;
+      if (built.fields.some((f) => f.path === def.key)) continue;
+      missingRequiredFields.push(def.key);
+      built.fields.push({
+        path: def.key,
+        groupKey: null,
+        label: fieldLabel(params.schema, def.key),
+        dataType: def.type,
+        rawValue: null,
+        rawText: "",
+        normalizedValue: null,
+        normalizedText: null,
+        confidence: null,
+        method: "rule",
+        validationStatus: "unvalidated",
+        isRequired: true,
+        association: { status: "none", evidence: null, warnings: [] },
+        warnings: ["Required field was not found in the document; enter it manually"],
+      });
+    }
+  }
   const diagnostics = {
     provider: proposal.provider,
     model: proposal.model,
@@ -305,6 +332,7 @@ export async function runExtraction(params: {
     unknownPaths: built.unknownPaths,
     structuralIssues: built.structuralIssues,
     fieldWarnings: built.fields.flatMap((f) => f.warnings.map((w) => `${f.path}: ${w}`)),
+    ...(missingRequiredFields.length ? { missingRequiredFields } : {}),
     truncated: params.pages.reduce((sum, page) => sum + page.text.length, 0) > 60_000,
     pageCount: params.pages.length,
     inputHash: `${params.providerKey}:${params.model}:${params.schema.key}`,

@@ -63,24 +63,27 @@ async function makeStyledInvoiceXlsx(invoiceNumber: string): Promise<Buffer> {
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00\\ [$DZD]"/></numFmts>
-<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>
+<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="24"/><name val="Calibri"/></font></fonts>
 <fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
 <borders count="1"><border/></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellStyleXfs>
-<cellXfs count="5">
+<cellXfs count="6">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="9" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0"/>
 </cellXfs>
 </styleSheet>`,
   );
   zip.file(
     "xl/worksheets/sheet1.xml",
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
-<row r="1"><c r="D1" s="1" t="s"><v>0</v></c></row>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<cols><col min="2" max="2" width="7.5"/><col min="3" max="3" width="38.5"/><col min="4" max="4" width="18"/><col min="5" max="5" width="6"/><col min="6" max="6" width="17.5"/></cols>
+<sheetData>
+<row r="1"><c r="D1" s="5" t="s"><v>0</v></c></row>
 <row r="2"><c r="B2" s="1" t="s"><v>1</v></c><c r="D2" s="1" t="s"><v>2</v></c></row>
 <row r="4"><c r="D4" s="1" t="s"><v>3</v></c><c r="F4" s="2"><v>43351</v></c></row>
 <row r="5"><c r="B5" s="1" t="s"><v>4</v></c><c r="D5" s="1" t="s"><v>5</v></c><c r="F5" t="inlineStr"><is><t>${escapeXml(invoiceNumber)}</t></is></c></row>
@@ -91,7 +94,12 @@ async function makeStyledInvoiceXlsx(invoiceNumber: string): Promise<Buffer> {
 <row r="10"><c r="D10" s="1" t="s"><v>13</v></c><c r="F10" s="3"><v>5240</v></c></row>
 <row r="11"><c r="D11" s="1" t="s"><v>14</v></c><c r="E11" s="4"><v>0.14000000000000001</v></c><c r="F11" s="3"><v>733.6000000000001</v></c></row>
 <row r="12"><c r="D12" s="1" t="s"><v>15</v></c><c r="F12" s="3"><v>5973.600000001</v></c></row>
-</sheetData></worksheet>`,
+</sheetData>
+<mergeCells count="8">
+<mergeCell ref="D1:F1"/><mergeCell ref="D2:F2"/><mergeCell ref="B5:C5"/><mergeCell ref="D5:E5"/>
+<mergeCell ref="B6:C6"/><mergeCell ref="D6:E6"/><mergeCell ref="D8:E8"/><mergeCell ref="D9:E9"/>
+</mergeCells>
+</worksheet>`,
   );
   return zip.generateAsync({ type: "nodebuffer" });
 }
@@ -300,7 +308,7 @@ describe("DOCX, XLSX and CSV support", () => {
     expect(approvedDoc?.status).toBe("approved");
   }, 300_000);
 
-  it("auto-classifies a styled XLSX invoice, extracts fields, previews formatted dates/amounts and approves it", async () => {
+  it("auto-classifies a styled XLSX invoice, maps bill-to correctly, fills the missing supplier and approves it", async () => {
     const invoiceNumber = `FA-2026-${Date.now().toString(36).toUpperCase()}`;
     const xlsx = await makeStyledInvoiceXlsx(invoiceNumber);
     const inspected = await inspectDocument(xlsx, XLSX_MIME);
@@ -309,6 +317,10 @@ describe("DOCX, XLSX and CSV support", () => {
     expect(table?.format).toBe("xlsx");
     expect(table?.columnKind).toBe("spreadsheet");
     expect(table?.columns).toEqual(["B", "C", "D", "E", "F"]);
+    expect(table?.columnWidths).toEqual([7.5, 38.5, 18, 6, 17.5]);
+    expect(table?.rows.find((row) => row.rowNo === 1)?.cells[2]).toMatchObject({ text: "FACTURER à", colSpan: 3, fontSize: 24 });
+    expect(table?.rows.find((row) => row.rowNo === 2)?.cells[2]).toMatchObject({ text: "YOUSSEF BAHLA", colSpan: 3 });
+    expect(table?.rows.find((row) => row.rowNo === 8)?.cells[2]).toMatchObject({ text: "500.00 DZD", colSpan: 2 });
     expect(table?.rows.find((row) => row.rowNo === 4)?.cells[4]).toMatchObject({ text: "2018-09-08", kind: "date" });
     expect(table?.rows.find((row) => row.rowNo === 11)?.cells[3]).toMatchObject({ text: "14%", kind: "percent" });
     expect(table?.rows.find((row) => row.rowNo === 8)?.cells[4]).toMatchObject({ text: "3,000.00 DZD", kind: "currency" });
@@ -326,7 +338,9 @@ describe("DOCX, XLSX and CSV support", () => {
     const storedPage = await one<{ table_json: string | null }>("SELECT table_json FROM pages WHERE document_version_id = ?", result.versionId);
     const storedTable = safeJsonParse<TablePreview | null>(storedPage?.table_json ?? null, null);
     expect(storedTable?.format).toBe("xlsx");
+    expect(storedTable?.columnWidths).toEqual([7.5, 38.5, 18, 6, 17.5]);
     expect(storedTable?.rows.find((row) => row.rowNo === 5)?.cells[4]?.text).toBe(invoiceNumber);
+    expect(storedTable?.rows.find((row) => row.rowNo === 5)?.cells[2]?.colSpan).toBe(2);
 
     const fields = await all<{ id: string; field_path: string; normalized_json: string | null; evidence_status: string; is_required: number }>(
       "SELECT id, field_path, normalized_json, evidence_status, is_required FROM extracted_fields WHERE pipeline_run_id = ?",
@@ -334,8 +348,7 @@ describe("DOCX, XLSX and CSV support", () => {
     );
     const valueOf = (path: string) => safeJsonParse<unknown>(fields.find((f) => f.field_path === path)?.normalized_json ?? "null", null);
     expect(valueOf("invoice_number")).toBe(invoiceNumber);
-    expect(valueOf("supplier_name")).toBe("YOUSSEF BAHLA");
-    expect(valueOf("customer_name")).toBe("JHON DOE");
+    expect(valueOf("customer_name")).toBe("YOUSSEF BAHLA");
     expect(valueOf("issue_date")).toBe("2018-09-08");
     expect(valueOf("due_date")).toBe("2018-09-25");
     expect(valueOf("currency")).toBe("DZD");
@@ -343,14 +356,36 @@ describe("DOCX, XLSX and CSV support", () => {
     expect(valueOf("tax_amount")).toBeCloseTo(733.6);
     expect(valueOf("total_amount")).toBeCloseTo(5973.6);
     expect(fields.filter((f) => f.field_path.endsWith(".description"))).toHaveLength(2);
-    expect(fields.every((f) => f.evidence_status === "supported")).toBe(true);
+    expect(fields.some((f) => (f.normalized_json ?? "").includes("JHON DOE"))).toBe(false);
+
+    const supplierField = fields.find((f) => f.field_path === "supplier_name");
+    expect(supplierField).toBeTruthy();
+    expect(safeJsonParse<unknown>(supplierField?.normalized_json ?? "null", null)).toBeNull();
+    expect(supplierField?.evidence_status).toBe("none");
+    expect(supplierField?.is_required).toBe(1);
+    expect(fields.filter((f) => f.field_path !== "supplier_name").every((f) => f.evidence_status === "supported")).toBe(true);
+
     const failedIssues = await all<{ rule_code: string; message: string }>(
       "SELECT rule_code, message FROM validation_results WHERE pipeline_run_id = ? AND passed = 0",
       result.pipelineRunId,
     );
-    expect(failedIssues).toEqual([]);
+    expect(failedIssues.map((v) => v.rule_code).sort()).toEqual(["DOC-EVID-003", "DOC-REQ-001"]);
 
     const reviewer = await userFor("reviewer@northwind.test");
+    await applyFieldDecision({
+      orgId: org.orgId,
+      user: reviewer,
+      fieldId: supplierField!.id,
+      action: "correct",
+      value: "Bureau Services SARL",
+      reason: "Template has no supplier block; entered from letterhead",
+    });
+    const failedAfterCorrection = await all<{ rule_code: string }>(
+      "SELECT rule_code FROM validation_results WHERE pipeline_run_id = ? AND passed = 0",
+      result.pipelineRunId,
+    );
+    expect(failedAfterCorrection).toEqual([]);
+
     for (const field of fields.filter((f) => f.is_required)) {
       await applyFieldDecision({ orgId: org.orgId, user: reviewer, fieldId: field.id, action: "approve" });
     }
@@ -358,7 +393,7 @@ describe("DOCX, XLSX and CSV support", () => {
       orgId: org.orgId,
       user: reviewer,
       docId: result.documentId,
-      note: "Reviewed styled XLSX invoice",
+      note: "Reviewed styled XLSX invoice with manually entered supplier",
     });
     expect(approval.snapshotHash).toMatch(/^[a-f0-9]{64}$/);
     const approvedDoc = await one<{ status: string }>("SELECT status FROM documents WHERE id = ?", result.documentId);
