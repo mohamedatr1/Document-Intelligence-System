@@ -95,7 +95,7 @@ neutralisation, generic 500 errors with a correlation id, and an unauthenticated
 
 ```bash
 npm run typecheck
-npm run test            # 111 tests, 13 files
+npm run test            # 113 tests, 14 files
 npm run test:e2e        # 3 browser tests (builds first)
 npm run bench:run       # prints measured metrics, writes benchmark/runs/<id>.json
 npm run release:check

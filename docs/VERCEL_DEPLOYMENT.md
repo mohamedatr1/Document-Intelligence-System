@@ -39,14 +39,16 @@ This application runs as a Vercel-native deployment:
 - **Structured formats**: DOCX paragraphs/tables and XLSX cells are parsed directly from
   Office XML via JSZip/XML parsing (no LibreOffice, no OCR). XLSX cell styles are applied:
   dates are converted from Excel serials, currency/percentage formats are rendered cleanly,
-  floating-point noise is rounded per format, and both XLSX and CSV/TSV get a structured
-  table preview (`pages.table_json`) in the review workspace. XLSX content is classified
-  automatically when it matches a schema (e.g. invoice) and otherwise falls back to
-  `tabular`; CSV/TSV supports comma, semicolon, tab and pipe delimiters, quoted fields/newlines,
-  UTF-8/UTF-16, Windows-1256 (Arabic) and Windows-1252 (French), localized
-  decimal/thousands separators, and is always classified as `tabular` (never assumed to be an
-  invoice). CSV exports neutralise `=`, `+`, `-` and `@` formula injection. Limits: 2,000
-  rows and 200 columns by default (`DOC_INTEL_MAX_TABULAR_*`).
+  floating-point noise is rounded per format, merged cells, column widths, font sizes and
+  alignments are preserved, and both XLSX and CSV/TSV get a structured table preview
+  (`pages.table_json`) in the review workspace with evidence-cell highlighting. XLSX content
+  is classified automatically when it matches a schema (e.g. invoice) and otherwise falls back
+  to `tabular`; missing required fields in spreadsheet forms remain visible as empty manual-fill
+  review items instead of being guessed. CSV/TSV supports comma, semicolon, tab and pipe
+  delimiters, quoted fields/newlines, UTF-8/UTF-16, Windows-1256 (Arabic) and Windows-1252
+  (French), localized decimal/thousands separators, and is always classified as `tabular`
+  (never assumed to be an invoice). CSV exports neutralise `=`, `+`, `-` and `@` formula
+  injection. Limits: 2,000 rows and 200 columns by default (`DOC_INTEL_MAX_TABULAR_*`).
 
 ## Required configuration
 
