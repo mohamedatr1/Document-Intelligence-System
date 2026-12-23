@@ -1,7 +1,7 @@
 import type { PageText, TextLine } from "../../documents/layout";
 import type { ExtractionInput, ExtractionProposal, ExtractionProvider, FieldProposal, EvidenceProposal } from "../types";
 import { companyNameFromTop, findLabeledValue, findValueNearLabel, firstMeaningfulLine, hasLabelInPages, isPlaceholderValue, issuerNameFromTop, lastAmount, lineColumns, looksLikeIdentifierValue, looksLikeInstructionOrLabel, moneyTokens, textContainsAny, titleAdjacentName, truncateAtNextLabel, type LineMatch } from "../text-utils";
-import { parseAmount, parseDateValue } from "../normalize";
+import { normalizeDigits, parseAmount, parseDateValue } from "../normalize";
 
 const AR = (word: string): string => word.replace(/[\u0621-\u064A]/g, (ch) => `${ch}[\\u064B-\\u065F\\u0670]*`);
 
@@ -527,6 +527,121 @@ function contractClauses(pages: PageText[]): FieldProposal[] {
   return out;
 }
 
+function officialJournalTitle(pages: PageText[]): FieldProposal | null {
+  const patterns = [
+    /الجريدة\s+الرسم[^\s]*\s+للجمهور[^\s]*\s+الجزائر[^\s]*/u,
+    /الجريدة\s+الرسم[^\s]*/u,
+    /journal\s+officiel[^\n]{0,80}/i,
+    /official\s+journal[^\n]{0,80}/i,
+  ];
+  for (const pattern of patterns) {
+    for (const page of pages) {
+      for (const line of page.lines) {
+        const m = pattern.exec(line.text);
+        if (!m) continue;
+        const value = m[0].replace(/\s+/g, " ").trim();
+        if (value.length < 5) continue;
+        return {
+          path: "title",
+          value,
+          evidence: evidenceFor({ line, page, valueText: value }, value),
+          confidence: 0.88,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function officialIssueNumber(pages: PageText[]): FieldProposal | null {
+  const pattern = /العدد\s*([0-9\u0660-\u0669\u06F0-\u06F9]+)/u;
+  for (const page of pages) {
+    for (const line of page.lines) {
+      const m = pattern.exec(line.text);
+      if (!m) continue;
+      const value = normalizeDigits(m[1]).trim();
+      if (!value) continue;
+      return {
+        path: "issue_number",
+        value,
+        evidence: evidenceFor({ line, page, valueText: m[0] }, m[0]),
+        confidence: 0.86,
+      };
+    }
+  }
+  return null;
+}
+
+function officialPublicationDate(pages: PageText[]): FieldProposal | null {
+  const pattern = /(\d{1,2})\s+([\p{L}]+)\s+(?:سنة\s+)?(\d{4})/u;
+  for (const page of pages) {
+    for (const line of page.lines) {
+      const m = pattern.exec(line.text);
+      if (!m) continue;
+      const value = `${m[1]} ${m[2]} ${m[3]}`;
+      if (parseDateValue(value).value === null) continue;
+      return {
+        path: "publication_date",
+        value,
+        evidence: evidenceFor({ line, page, valueText: value }, value),
+        confidence: 0.85,
+      };
+    }
+  }
+  return null;
+}
+
+function officialJournalSummary(pages: PageText[]): FieldProposal | null {
+  for (const page of pages) {
+    for (const line of page.lines) {
+      const text = line.text.trim();
+      if (text.length < 45) continue;
+      if (/^(?:\d+\s+)?(?:الجريدة\s+الرسم|16\s+ديسمبر)/u.test(text)) continue;
+      if (/^(?:فهرس|مراسيم\s+تنظيمية|مراسيم\s+فردية|قرارات)$/u.test(text)) continue;
+      const value = text.slice(0, 320);
+      return {
+        path: "summary",
+        value,
+        evidence: evidenceFor({ line, page, valueText: value }, value),
+        confidence: 0.7,
+      };
+    }
+  }
+  return null;
+}
+
+function officialJournalPageChunks(pages: PageText[]): FieldProposal[] {
+  const out: FieldProposal[] = [];
+  let idx = 0;
+  for (const page of pages) {
+    let buffer: string[] = [];
+    let length = 0;
+    const flush = (pageNo: number) => {
+      const value = buffer.join(" ").replace(/\s+/g, " ").trim();
+      if (value.length >= 20) {
+        out.push({
+          path: `pages[${idx}].content`,
+          value,
+          evidence: { snippet: value, pageNo, focusText: value, method: "rule" },
+          confidence: 0.82,
+        });
+        idx += 1;
+      }
+      buffer = [];
+      length = 0;
+    };
+    for (const line of page.lines) {
+      const text = line.text.trim();
+      if (!text) continue;
+      if (length + text.length + 1 > 1800 && buffer.length) flush(page.pageNo);
+      buffer.push(text);
+      length += text.length + 1;
+    }
+    flush(page.pageNo);
+  }
+  return out;
+}
+
 function requiredPathsPresent() {
   return new Set<string>();
 }
@@ -732,6 +847,12 @@ export const heuristicProvider: ExtractionProvider = {
       push(amountProposal("contract_value", pages, LABELS.contract_value, 0.8));
       push(detectCurrency(pages));
       for (const clause of contractClauses(pages)) fields.push(clause);
+    } else if (type === "official_journal") {
+      push(officialJournalTitle(pages));
+      push(officialIssueNumber(pages));
+      push(officialPublicationDate(pages));
+      push(officialJournalSummary(pages));
+      for (const chunk of officialJournalPageChunks(pages)) fields.push(chunk);
     } else if (type === "registration_form") {
       push(textProposal("form_number", pages, LABELS.form_number, 0.8));
       push(textProposal("applicant_name", pages, LABELS.applicant_name, 0.85));

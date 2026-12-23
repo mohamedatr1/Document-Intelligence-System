@@ -39,7 +39,7 @@ function buildPage(rows: RowSpec[]): PageText {
   return { pageNo: 1, width: 612, height: 792, source: "pdf_text", text: pageText, lines };
 }
 
-async function extract(schemaKey: "invoice@1" | "purchase_order@1" | "contract@1", rows: RowSpec[]) {
+async function extract(schemaKey: "invoice@1" | "purchase_order@1" | "contract@1" | "official_journal@1", rows: RowSpec[]) {
   const schema = getSchema(schemaKey);
   if (!schema) throw new Error(`missing schema ${schemaKey}`);
   const proposal = await heuristicProvider.extract({
@@ -274,5 +274,19 @@ describe("real-document extraction hardening", () => {
     expect(values.get("clauses[0].heading")).toBe("Article 1 : Objet du cahier des charges");
     expect(String(values.get("clauses[0].content"))).toContain("conditions sanitaires");
     expect(values.get("clauses[1].heading")).toBe("Article 2 : Conditions sanitaires d’importation");
+  });
+
+  it("extracts Arabic official-journal metadata and page-by-page content", async () => {
+    const { values } = await extract("official_journal@1", [
+      "الجريدة الرسميّة للجمهوريّة الجزائريّة / العدد 87 6 رجب عام 1448 هـ",
+      "16 ديسمبر سنة 2026 م",
+      "مرسوم رئاسي رقم 26-393 مؤرخ في 22 جمادى الثانية عام 1448",
+      "المادة الأولى : تعدل وتتمم أحكام المواد 2 و3 و4 من المرسوم الرئاسي رقم 11-133.",
+    ]);
+    expect(values.get("title")).toBe("الجريدة الرسميّة للجمهوريّة الجزائريّة");
+    expect(values.get("issue_number")).toBe("87");
+    expect(values.get("publication_date")).toBe("16 ديسمبر 2026");
+    expect(String(values.get("pages[0].content"))).toContain("مرسوم رئاسي رقم 26-393");
+    expect(String(values.get("pages[0].content"))).toContain("المادة الأولى");
   });
 });

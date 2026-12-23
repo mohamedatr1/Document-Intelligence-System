@@ -52,6 +52,7 @@ export async function seedReferenceData(): Promise<void> {
       { key: "purchase_order", label: "Purchase order", schemaKey: "purchase_order@1" },
       { key: "contract", label: "Contract", schemaKey: "contract@1" },
       { key: "registration_form", label: "Registration form", schemaKey: "registration_form@1" },
+      { key: "official_journal", label: "Official journal", schemaKey: "official_journal@1" },
       { key: "generic", label: "General document", schemaKey: "generic@1" },
     ];
     for (const cat of categories) {

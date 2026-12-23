@@ -123,6 +123,25 @@ const KEYWORDS: Record<string, CategoryKeyword[]> = {
     { term: "تسجيل", weight: 2 },
     { term: "ترشح", weight: 2 },
   ],
+  official_journal: [
+    { term: "الجريدة الرسمية", weight: 6 },
+    { term: "الجريدة الرسمية للجمهورية", weight: 5 },
+    { term: "journal officiel", weight: 6 },
+    { term: "official journal", weight: 6 },
+    { term: "journal officiel de la republique", weight: 5 },
+    { term: "مرسوم رئاسي", weight: 4 },
+    { term: "مرسوم تنفيذي", weight: 4 },
+    { term: "مراسيم تنظيمية", weight: 3 },
+    { term: "مراسيم فردية", weight: 3 },
+    { term: "مرسوم", weight: 2 },
+    { term: "قرار وزاري", weight: 3 },
+    { term: "قرار مشترك", weight: 2 },
+    { term: "قانون", weight: 1 },
+    { term: "الجريدة الرسمية للجمهورية الجزائرية", weight: 6 },
+    { term: "journal officiel algérien", weight: 5 },
+    { term: "decrets", weight: 2 },
+    { term: "arrete", weight: 1 },
+  ],
 };
 
 export const CLASSIFIER_VERSION = "rules-v1";
@@ -177,6 +196,7 @@ export function classifyDocument(pages: PageText[], fileNameHint?: string): Clas
       purchase_order: ["purchase order", "purchase-order", "purchase_order", "bon de commande", "bon-commande", "bestellung"],
       contract: ["contract", "contrat", "vertrag", "contrato"],
       registration_form: ["registration", "formulaire", "anmeldung", "inscription"],
+      official_journal: ["journal-officiel", "journal officiel", "official-journal", "official journal", "joradp"],
     };
     for (const [key, terms] of Object.entries(aliases)) {
       if (terms.some((term) => f.includes(term))) {

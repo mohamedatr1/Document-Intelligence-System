@@ -133,6 +133,23 @@ const registrationFields: FieldDef[] = [
   { key: "registration_date", label: "Registration date", type: "date", required: false, description: "Registration date (ISO 8601)." },
 ];
 
+const officialJournalFields: FieldDef[] = [
+  { key: "title", label: "Title", type: "string", required: false, description: "Publication title." },
+  { key: "issue_number", label: "Issue number", type: "string", required: false, description: "Journal issue / edition number." },
+  { key: "publication_date", label: "Publication date", type: "date", required: false, description: "Publication date (ISO 8601)." },
+  { key: "summary", label: "Summary", type: "string", required: false, description: "Short factual summary of the publication opening content." },
+  {
+    key: "pages",
+    label: "Pages",
+    type: "object_list",
+    required: false,
+    description: "Page-by-page text content captured from every page.",
+    itemFields: [
+      { key: "content", label: "Content", type: "string", required: false, description: "Text content from a page chunk." },
+    ],
+  },
+];
+
 const genericFields: FieldDef[] = [
   { key: "title", label: "Title", type: "string", required: false, description: "Document title." },
   { key: "reference", label: "Reference", type: "string", required: false, description: "Document reference number." },
@@ -147,6 +164,7 @@ export const SCHEMAS: DocSchema[] = [
   { key: "purchase_order@1", version: 1, documentType: "purchase_order", label: "Purchase order", fields: poFields },
   { key: "contract@1", version: 1, documentType: "contract", label: "Contract", fields: contractFields },
   { key: "registration_form@1", version: 1, documentType: "registration_form", label: "Registration form", fields: registrationFields },
+  { key: "official_journal@1", version: 1, documentType: "official_journal", label: "Official journal", fields: officialJournalFields },
   { key: "generic@1", version: 1, documentType: "generic", label: "General document", fields: genericFields },
 ];
 

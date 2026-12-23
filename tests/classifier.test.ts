@@ -49,6 +49,18 @@ describe("document classifier", () => {
     expect(result.abstained).toBe(true);
   });
 
+  it("classifies Arabic official journals", () => {
+    const result = classifyDocument([page([
+      "الجريدة الرسميّة للجمهوريّة الجزائريّة / العدد 87",
+      "16 ديسمبر سنة 2026 م",
+      "مرسوم رئاسي رقم 26-393",
+      "مرسوم تنفيذي رقم 26-394",
+    ])], "journal-officiel-ar-2026-n87.pdf");
+    expect(result.category).toBe("official_journal");
+    expect(result.abstained).toBe(false);
+    expect(result.confidence).toBeGreaterThan(0.8);
+  });
+
   it("does not classify from the filename alone", () => {
     const result = classifyDocument([page(["MEMORANDUM", "Internal note about the kitchen"])], "invoice.pdf");
     expect(result.abstained).toBe(true);
