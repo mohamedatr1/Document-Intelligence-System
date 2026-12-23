@@ -474,6 +474,6 @@ export function storageInfo() {
     dataDir: config.dataDir,
     maxUploadMb: config.maxUploadBytes / 1024 / 1024,
     maxPdfPages: config.maxPdfPages,
-    ocrLanguages: process.env.DOC_INTEL_OCR_LANGS ?? "eng",
+    ocrLanguages: process.env.DOC_INTEL_OCR_LANGS ?? "eng+fra+ara",
   };
 }

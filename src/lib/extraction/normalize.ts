@@ -138,7 +138,7 @@ export function parseDateValue(raw: unknown): NormalizeResult<string> {
     const v = iso(Number(m[1]), Number(m[2]), Number(m[3]));
     return { value: v, changed: v !== s, ambiguous: false, note: v ? undefined : "Invalid calendar date" };
   }
-  m = /^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/.exec(s);
+  m = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})$/.exec(s);
   if (m) {
     const a = Number(m[1]);
     const b = Number(m[2]);

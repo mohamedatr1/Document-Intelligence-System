@@ -3,12 +3,10 @@ import path from "node:path";
 import { gunzipSync } from "node:zlib";
 
 /**
- * Downloads the English Tesseract traineddata used by local OCR.
- * The file is intentionally stored outside the repository data directory
- * policy? No: it lives in data/tessdata, which is runtime data. Run this once
- * on a fresh checkout if OCR tests or scanned documents must work offline.
+ * Downloads the Tesseract traineddata used by local OCR (English, French, Arabic).
+ * Run this once on a fresh checkout if OCR tests or scanned documents must work offline.
  */
-const langs = (process.env.DOC_INTEL_OCR_LANGS ?? "eng").split("+");
+const langs = (process.env.DOC_INTEL_OCR_LANGS ?? "eng+fra+ara").split("+");
 const dir = path.resolve(process.cwd(), "data", "tessdata");
 fs.mkdirSync(dir, { recursive: true });
 

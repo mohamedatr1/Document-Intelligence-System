@@ -180,7 +180,7 @@ export async function runEvaluation(opts: {
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     evalRunId, opts.orgId, DATASET_KEY, dataset.manifest.datasetHash, opts.providerKey, model, "1.0.0",
     "running", cases.length, 0,
-    JSON.stringify({ dataset: DATASET_KEY, provider: opts.providerKey, model, cases: cases.map((c) => c.key), ocrLanguages: process.env.DOC_INTEL_OCR_LANGS ?? "eng" }),
+    JSON.stringify({ dataset: DATASET_KEY, provider: opts.providerKey, model, cases: cases.map((c) => c.key), ocrLanguages: process.env.DOC_INTEL_OCR_LANGS ?? "eng+fra+ara" }),
     "Automated benchmark run against synthetic documents with known ground truth.",
     startedAt,
   );

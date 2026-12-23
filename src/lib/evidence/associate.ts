@@ -62,16 +62,19 @@ function numberVariants(value: number): string[] {
   return [...variants];
 }
 
-/** ISO date (normalised) vs. the day-first spellings common in European documents. */
+/** ISO date (normalised) vs. the day-first/month-first spellings common in documents. */
 function dateVariants(value: string): string[] {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return [value];
   const [, year, month, day] = match;
   const short = (n: string) => n.replace(/^0/, "");
-  const out = new Set([value, `${year}/${month}/${day}`]);
+  const out = new Set([value, `${year}/${month}/${day}`, `${year}.${month}.${day}`]);
   for (const sep of ["/", "-", "."]) {
     out.add(`${day}${sep}${month}${sep}${year}`);
     out.add(`${short(day)}${sep}${short(month)}${sep}${year}`);
+    // US-style month/day/year (common on exported invoices)
+    out.add(`${month}${sep}${day}${sep}${year}`);
+    out.add(`${short(month)}${sep}${short(day)}${sep}${year}`);
   }
   return [...out];
 }
@@ -141,20 +144,25 @@ function tokensAppearInOrder(value: string, snippet: string): boolean {
 
 function valueAppearsIn(snippet: string, value: unknown): boolean {
   if (value === null || value === undefined) return false;
-  const text = collapseWhitespace(normalizeDigits(snippet)).toLowerCase();
+  const normalizedText = collapseWhitespace(normalizeDigits(snippet)).toLowerCase();
+  const compactText = normalizedText.replace(/(?<=\d)\s+(?=\d)/g, "");
+  const text = normalizedText;
+  const historyText = compactText;
   if (typeof value === "string") {
     const normalizedValue = normalizeDigits(value);
     const collapsed = collapseWhitespace(normalizedValue).toLowerCase();
-    if (text.includes(collapsed)) return true;
+    if (text.includes(collapsed) || historyText.includes(collapsed)) return true;
     if (/^\d{4}-\d{2}-\d{2}$/.test(normalizedValue)) {
-      return dateVariants(normalizedValue).some((v) => containsToken(text, v));
+      const variants = dateVariants(normalizedValue);
+      return variants.some((v) => containsToken(text, v) || containsToken(historyText, v));
     }
     const aliases = CURRENCY_ALIASES[normalizedValue.trim().toUpperCase()];
     if (aliases?.some((alias) => containsWord(text, alias))) return true;
     return tokensAppearInOrder(normalizedValue, text);
   }
   if (typeof value === "number") {
-    return numberVariants(value).some((v) => containsNumberToken(text, v));
+    const variants = numberVariants(value);
+    return variants.some((v) => containsNumberToken(text, v) || containsNumberToken(historyText, v));
   }
   return false;
 }

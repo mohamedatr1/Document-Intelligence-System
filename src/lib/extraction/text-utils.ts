@@ -64,7 +64,7 @@ function makeColumn(spans: TextSpan[]): TextColumn {
 
 function labelPattern(labels: readonly string[], anywhere = false): RegExp {
   const start = anywhere ? "(?<![\\p{L}\\p{N}])" : "^";
-  return new RegExp(`${start}(?:${labels.join("|")})(?![\\p{L}\\p{N}])\\s*(?:[:：\\-#–]\\s*)?(.*)$`, "iu");
+  return new RegExp(`${start}(?:${labels.join("|")})(?![\\p{L}\\p{N}'’])\\s*(?:[:：\\-#–]\\s*)?(.*)$`, "iu");
 }
 
 function cleanValue(v: string): string {
@@ -99,10 +99,21 @@ function prepareValue(raw: string, opts: { extractColon?: boolean } = {}): strin
   return value.replace(/\s+/g, " ").trim();
 }
 
-const LABEL_WORDS = /^(supplier|vendor|seller|buyer|purchaser|customer|client|bill\s*to|billed\s*to|invoice\s*(?:no|number|date)|facture\s*(?:n[°o]?|num[eé]ro|number)|n[°o]|due\s*date|payment\s*due|payment\s*terms|date|datum|total|subtotal|sub\s*total|total\s*h\.?t\.?|montant\s*h\.?t\.?|total\s*t\.?t\.?c\.?|tax|vat|tva|mwst|currency|description|d[ée]signation(?:\s*\([^)]*\))?|designation|qty|qte|quantity|quantit[ée]|unit\s*price|prix\s*unit(?:aire)?(?:\s*(?:ht|ttc))?(?:\s*\([^)]*\))?|prix\s*unitaire[^:：]*|amount|montant(?:\s*(?:ht|ttc|dû|total))?(?:\s*\([^)]*\))?|montant\s*(?:ht|ttc|dû)[^:：]*|po\s*(?:no|number)|order\s*date|delivery\s*date|terms|reference|page|merchant|receipt\s*(?:no|number)|payment\s*method|buyer|party\s*[ab]|effective\s*date|expiry\s*date|governing\s*law|contract\s*value|applicant|organization|organisation|registration\s*(?:id|date)|form\s*(?:no|number)|facturer\s*[àa]|envoyer\s*[àa]|acheteur|fournisseur|vendeur|nom\s+ou\s+raison\s+sociale|raison\s+sociale|nom\s+et\s+pr[ée]noms?|d[ée]nomination|المشتري|المورّد|المورد|البائع|الأصل|الطرف\s+الأول|الطرف\s+الثاني|الكمية|السعر(?:\s+الإجمالي)?|المبلغ(?:\s+دون[^:：]*)?|التاريخ|الرقم|التسمية(?:\s*\([^)]*\))?|سعر\s+الوحدة[^:：]*|المبلغ\s+دون\s+الرسوم[^:：]*|تسمية\s+السلع[^:：]*|سعر\s+الوحدة[^:：]*)\s*[:#：]?\s*$/iu;
+const LABEL_WORDS = /^(supplier|vendor|seller|buyer|purchaser|customer|client|bill\s*to|billed\s*to|ship\s*to|ship\s*via|shipping\s*terms|f\.?o\.?b\.?|sold\s*to|deliver\s*to|invoice\s*(?:no|number|date)|facture\s*(?:n[°o]?|num[eé]ro|number)|n[°o]|due\s*date|payment\s*due|payment\s*terms|date|datum|total|subtotal|sub\s*total|total\s*h\.?t\.?|montant\s*h\.?t\.?|total\s*t\.?t\.?c\.?|tax(?:\s+exempt|\s+rate)?|vat|tva|mwst|currency|description|d[ée]signation(?:\s*\([^)]*\))?|designation|qty|qte|quantity|quantit[ée]|unit\s*price|prix\s*unit(?:aire)?(?:\s*(?:ht|ttc))?(?:\s*\([^)]*\))?|prix\s*unitaire[^:：]*|amount|montant(?:\s*(?:ht|ttc|dû|total))?(?:\s*\([^)]*\))?|montant\s*(?:ht|ttc|dû)[^:：]*|po\s*(?:no|number)|order\s*date|delivery\s*date|terms|reference|page|merchant|receipt\s*(?:no|number)|payment\s*method|buyer|party\s*[ab]|effective\s*date|expiry\s*date|governing\s*law|contract\s*value|applicant|organization|organisation|registration\s*(?:id|date)|form\s*(?:no|number)|requisitioner|facturer\s*[àa]|envoyer\s*[àa]|acheteur|fournisseur|vendeur|nom\s+ou\s+raison\s+sociale|raison\s+sociale|nom\s+et\s+pr[ée]noms?|d[ée]nomination|المشتري|المورّد|المورد|البائع|الأصل|الطرف\s+الأول|الطرف\s+الثاني|الكمية|السعر(?:\s+الإجمالي)?|المبلغ(?:\s+دون[^:：]*)?|التاريخ|الرقم|التسمية(?:\s*\([^)]*\))?|سعر\s+الوحدة[^:：]*|المبلغ\s+دون\s+الرسوم[^:：]*|تسمية\s+السلع[^:：]*|سعر\s+الوحدة[^:：]*)\s*[:#：]?\s*$/iu;
 
 export function looksLikeFieldLabel(text: string): boolean {
   return LABEL_WORDS.test(text.trim());
+}
+
+/** Short identifiers such as customer numbers must not be treated as party names. */
+export function looksLikeIdentifierValue(value: string): boolean {
+  const text = value.trim();
+  if (!text) return true;
+  if (isPlaceholderValue(text)) return true;
+  if (/^[\d\s.,#°/\\-]+$/.test(text)) return true;
+  if (/^[A-Z]{0,4}[-/]?\d{3,}$/i.test(text)) return true;
+  if (/^(?:id|no\.?|number|n°|tel|phone|email|ref\.?)$/i.test(text)) return true;
+  return false;
 }
 
 function pickNextLineColumn(next: TextLine, labelCenter: number): TextColumn | null {
@@ -120,7 +131,7 @@ function pickNextLineColumn(next: TextLine, labelCenter: number): TextColumn | n
 export function findLabeledValue(
   pages: PageText[],
   labels: readonly string[],
-  opts: { allowNextLine?: boolean; maxValueLength?: number; minValueLength?: number } = {},
+  opts: { allowNextLine?: boolean; maxValueLength?: number; minValueLength?: number; rejectValue?: (value: string) => boolean } = {},
 ): LineMatch | null {
   const pattern = labelPattern(labels);
   const anywherePattern = labelPattern(labels, true);
@@ -130,6 +141,7 @@ export function findLabeledValue(
   const bounded = (value: string): string | null => {
     const cleaned = value.trim();
     if (!cleaned || cleaned.length < min || isPlaceholderValue(cleaned)) return null;
+    if (opts.rejectValue?.(cleaned)) return null;
     return cleaned.length > max ? cleaned.slice(0, max).trim() : cleaned;
   };
 
@@ -271,6 +283,30 @@ export function hasLabelInPages(pages: PageText[], labels: readonly string[]): b
   return false;
 }
 
+/** A party/company name placed next to an invoice or purchase-order title cell. */
+export function titleAdjacentName(pages: PageText[]): LineMatch | null {
+  const titleRe = /^(?:(?:tax\s+)?invoice|tax\s+invoice|facture|purchase\s+order|bon\s+de\s+commande|rechnung|receipt|فاتورة(?:\s+ضريبية)?|سند\s+طلب)$/iu;
+  for (const page of pages) {
+    for (const line of page.lines) {
+      const cols = lineColumns(line);
+      if (cols.length < 2) continue;
+      const titleIndex = cols.findIndex((col) => titleRe.test(col.text.trim()));
+      if (titleIndex < 0) continue;
+      const candidates = titleIndex > 0 ? [cols[titleIndex - 1], cols[titleIndex + 1] ?? null] : [cols[titleIndex + 1] ?? null];
+      for (const candidate of candidates) {
+        if (!candidate) continue;
+        const text = candidate.text.trim();
+        if (text.length < 3 || text.length > 90) continue;
+        if (titleRe.test(text) || looksLikeFieldLabel(text) || isPlaceholderValue(text)) continue;
+        if (/^\d+$/.test(text) || /@|www\./i.test(text)) continue;
+        if (!/\p{L}/u.test(text)) continue;
+        return { line, page, valueText: text, matched: line.text };
+      }
+    }
+  }
+  return null;
+}
+
 export function companyNameFromTop(pages: PageText[]): LineMatch | null {
   const suffixes = /\b(ltd|limited|inc|llc|plc|gmbh|ag|sarl|sas|bv|nv|oy|ab|sa|srl|spa|pty|corp|corporation|company|co\.)\b/i;
   const page = pages[0];
@@ -293,18 +329,25 @@ export function companyNameFromTop(pages: PageText[]): LineMatch | null {
 export function issuerNameFromTop(pages: PageText[]): LineMatch | null {
   const page = pages[0];
   if (!page) return null;
+  let partyBlockStartedAt: number | null = null;
   for (const line of page.lines) {
+    if (partyBlockStartedAt !== null && line.bbox.y >= partyBlockStartedAt) continue;
+    const firstCol = lineColumns(line)[0];
+    if (firstCol && /^(?:bill\s*to|ship\s*to|sold\s*to|invoice\s*to|customer\b|client\b)\s*[:：]?/i.test(firstCol.text.trim())) {
+      partyBlockStartedAt = line.bbox.y;
+      continue;
+    }
     if (line.bbox.y < 0.06 || line.bbox.y > 0.34) continue;
-    const col = lineColumns(line)[0];
+    const col = firstCol;
     if (!col) continue;
     const text = col.text.trim();
     if (text.length < 3 || text.length > 90) continue;
     if (isPlaceholderValue(text)) continue;
     if (/[:：]|\[|\]/.test(text)) continue;
     if (/\d/.test(text)) continue;
-    if (/invoice|receipt|rechnung|facture|purchase order|statement|credit note|tax invoice|bill to|ship to|bon de commande|vendeur|acheteur|fournisseur|facturer|envoyer|adresse|address/i.test(text)) continue;
+    if (/invoice|receipt|rechnung|facture|purchase order|statement|credit note|tax invoice|bill to|ship to|bon de commande|vendeur|acheteur|fournisseur|facturer|envoyer|adresse|address|sample|instruction|description of|item description/i.test(text)) continue;
     if (looksLikeFieldLabel(text)) continue;
-    if (/^(po box|street|road|avenue|tel|phone|email|www|unit|suite|floor)/i.test(text)) continue;
+    if (/^(po box|street|road|avenue|tel|phone|email|website|www|unit|suite|floor)/i.test(text)) continue;
     if (/@|\b(?:com|net|org|co\.uk|de|fr|es)\b/i.test(text)) continue;
     const words = text.split(/\s+/);
     if (words.length >= 2 && (words.some((w) => /^[A-ZÀ-Þ]/.test(w)) || /[\u0600-\u06FF]/.test(text))) {

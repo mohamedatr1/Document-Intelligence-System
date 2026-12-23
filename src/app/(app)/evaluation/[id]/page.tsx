@@ -105,7 +105,7 @@ export default async function EvaluationDetailPage(props: { params: Promise<{ id
           <div className="mt-3 border-t border-ink-100 pt-2 text-[0.74rem] text-ink-500">
             <p>Median latency: {metrics.medianLatencyMs ? `${(metrics.medianLatencyMs / 1000).toFixed(2)}s` : "—"}</p>
             <p>p95 latency: {metrics.p95LatencyMs ? `${(metrics.p95LatencyMs / 1000).toFixed(2)}s` : "—"}</p>
-            <p>Extractor: {run.extractor_version} · OCR languages: {String((config as { ocrLanguages?: string }).ocrLanguages ?? "eng")}</p>
+            <p>Extractor: {run.extractor_version} · OCR languages: {String((config as { ocrLanguages?: string }).ocrLanguages ?? "eng+fra+ara")}</p>
           </div>
         </Card>
       </div>

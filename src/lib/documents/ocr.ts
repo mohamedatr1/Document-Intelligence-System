@@ -19,7 +19,7 @@ function tessdataDir(): string {
 }
 
 export function ocrLanguages(): string {
-  return (process.env.DOC_INTEL_OCR_LANGS ?? "eng").trim() || "eng";
+  return (process.env.DOC_INTEL_OCR_LANGS ?? "eng+fra+ara").trim() || "eng+fra+ara";
 }
 
 export function ocrLanguageDataAvailable(): boolean {
