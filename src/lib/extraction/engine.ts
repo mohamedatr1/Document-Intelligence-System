@@ -239,6 +239,30 @@ export async function runExtraction(params: {
 
   const started = nowIso();
   const t0 = Date.now();
+  const recordFailure = async (err: unknown) => {
+    const extractionRunId = newId("xrun");
+    await sqlRun(
+      `INSERT INTO extraction_runs (id, org_id, pipeline_run_id, document_version_id, provider, model, prompt_version, schema_key,
+        status, raw_response, diagnostics_json, latency_ms, created_at, error)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      extractionRunId, params.orgId, params.pipelineRunId, params.documentVersionId,
+      params.providerKey, params.model, params.promptVersion, params.schema.key,
+      "failed", null, JSON.stringify({ error: (err as Error).message }), Date.now() - t0, started, (err as Error).message,
+    );
+  };
+  const deterministicFallback = (reason: string): Promise<ExtractionProposal> => heuristicProvider.extract({
+    schema: params.schema,
+    documentType: params.documentType,
+    pages: params.pages,
+    fileName: params.fileName,
+    classificationConfidence: params.classificationConfidence,
+    sessionId: params.sessionId,
+  }).then((fallback) => ({
+    ...fallback,
+    warnings: [...fallback.warnings, reason.slice(0, 260)],
+    latencyMs: Date.now() - t0,
+  }));
+
   let proposal: ExtractionProposal;
   try {
     proposal = await provider.extract({
@@ -251,16 +275,18 @@ export async function runExtraction(params: {
       providerConfig: params.providerConfig,
     });
   } catch (err) {
-    const extractionRunId = newId("xrun");
-    await sqlRun(
-      `INSERT INTO extraction_runs (id, org_id, pipeline_run_id, document_version_id, provider, model, prompt_version, schema_key,
-        status, raw_response, diagnostics_json, latency_ms, created_at, error)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      extractionRunId, params.orgId, params.pipelineRunId, params.documentVersionId,
-      params.providerKey, params.model, params.promptVersion, params.schema.key,
-      "failed", null, JSON.stringify({ error: (err as Error).message }), Date.now() - t0, started, (err as Error).message,
-    );
-    throw err;
+    if (!provider.info.live) {
+      await recordFailure(err);
+      throw err;
+    }
+    // A live provider outage or malformed model response must not lose the document:
+    // fall back to the deterministic rule engine and keep the failure reason in warnings.
+    try {
+      proposal = await deterministicFallback(`Live provider ${provider.info.key} failed (${(err as Error).message.slice(0, 180)}); deterministic fallback used`);
+    } catch (fallbackErr) {
+      await recordFailure(err);
+      throw fallbackErr;
+    }
   }
 
   // Hybrid safety net for live providers: run the deterministic rule pass as well.
@@ -268,14 +294,7 @@ export async function runExtraction(params: {
   // model values whose evidence does not verify against our own text layer.
   if (provider.info.live) {
     try {
-      const fallback = await heuristicProvider.extract({
-        schema: params.schema,
-        documentType: params.documentType,
-        pages: params.pages,
-        fileName: params.fileName,
-        classificationConfidence: params.classificationConfidence,
-        sessionId: params.sessionId,
-      });
+      const fallback = await deterministicFallback("Deterministic rule pass merged for evidence verification");
       if (fallback.fields.length) {
         const fallbackByPath = new Map(fallback.fields.map((f) => [f.path, f]));
         const aiPaths = new Set(proposal.fields.map((f) => f.path));
@@ -288,7 +307,8 @@ export async function runExtraction(params: {
         for (const field of fallback.fields) {
           if (!aiPaths.has(field.path)) merged.push(field);
         }
-        proposal = { ...proposal, fields: merged };
+        const liveWarnings = proposal.warnings.concat(fallback.warnings);
+        proposal = { ...proposal, fields: merged, warnings: [...new Set(liveWarnings)] };
       }
     } catch {
       /* deterministic fallback is best-effort; keep the model proposal */
