@@ -3,10 +3,11 @@
 ## Current configuration
 
 - Production is configured with `DOC_INTEL_EXTRACTION_PROVIDER=heuristic` and
-  `DOC_INTEL_OCR_LANGS=eng`; no live model provider is enabled by default.
-- Only English Tesseract language data is bundled in `assets/tessdata/eng.traineddata`.
-  Additional languages require adding the matching `.traineddata` files and updating
-  `DOC_INTEL_OCR_LANGS` (plus serverless bundle size/cold-start testing).
+  `DOC_INTEL_OCR_LANGS=eng+fra+ara`; no live model provider is enabled by default.
+- English, French and Arabic Tesseract language data are bundled in
+  `assets/tessdata/{eng,fra,ara}.traineddata`. Additional languages require adding the matching
+  `.traineddata` files and updating `DOC_INTEL_OCR_LANGS` (plus serverless bundle
+  size/cold-start testing). The bundled data adds roughly 17 MB to the function bundle.
 - PDFs with a usable text layer use PDF.js text extraction. Image-only pages use local
   Tesseract.js OCR and record `text_source = 'ocr'` plus confidence and source coordinates.
 - OCR page count is capped by `DOC_INTEL_MAX_OCR_PAGES` (default `10` on Vercel, `60` locally)
@@ -24,6 +25,26 @@ Generated from the repository's synthetic invoice fixtures and inspected with th
 
 These are **synthetic** samples only. They confirm the OCR path works, but they do not establish
 accuracy on real client scans.
+
+## Real sample checks (23 Dec 2026)
+
+The pipeline was also exercised offline with real downloaded documents and real scanned images:
+
+- Digital real-world PDFs (purchase orders, tax invoices, commercial invoice forms, receipts) were
+  checked for classification, extraction and rejection of template instructions/placeholders:
+  `algodocs-purchase-order.pdf`, `nyuad-sample-tax-invoice.pdf`,
+  `txdmv-po-dispatch.pdf`, `ncsu-example-po.pdf`, `morgan-sample-invoice.pdf`,
+  `columbia-commercial-invoice.pdf`, `naccs-invoice-sample.pdf`,
+  `restaurant-receipt-form.pdf`, `fr-modele-facture-remplie.pdf`.
+- Real scanned images (bilingual passport, Arabic journal page, CNAS document, cahier des
+  charges) were OCR'd locally with `eng+fra+ara`. Arabic text was recovered from images where
+  English-only OCR returned no Arabic characters (e.g. passport ~78 confidence / ~660 Arabic
+  characters; Arabic journal ~71 confidence / ~671 Arabic characters). These are spot checks,
+  not a statistically valid benchmark.
+- Limits still require per-client validation: scanned Arabic/French OCR quality varies with
+  resolution, skew, stamps, handwriting and thermal print; ambiguous slash dates are left for
+  manual entry; discount columns are not extracted so line-math warnings can appear on discounted
+  rows; and duplicate line items can appear when a single PDF contains multiple sample invoices.
 
 ## Limitations and validation with real client scans
 

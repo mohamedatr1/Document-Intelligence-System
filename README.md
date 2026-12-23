@@ -133,11 +133,13 @@ Current results (actual executed runs, synthetic dataset, offline provider): fie
   applies to this synthetic dataset only. Live OpenCode Go benchmarks were measured separately
   (see below); production is configured with `DOC_INTEL_EXTRACTION_PROVIDER=heuristic` so
   documents stay offline by default.
-- OCR ships with English language data in `assets/tessdata`. German/French/Spanish label
-  lexicons work for digital text; OCR in those languages requires adding traineddata and
-  updating `DOC_INTEL_OCR_LANGS`. Synthetic OCR results are recorded in `docs/OCR_QUALITY.md`;
-  real client scans still require sample-based quality evaluation. Image-only OCR pages are
-  capped (default 10 on Vercel) to avoid the 300-second function limit.
+- OCR bundles English, French and Arabic language data in `assets/tessdata`
+  (`DOC_INTEL_OCR_LANGS=eng+fra+ara`), so Arabic/French scans and images can be OCR'd locally.
+  German/French/Spanish/Arabic label lexicons work for digital text. Synthetic OCR results and
+  real-image checks are recorded in `docs/OCR_QUALITY.md`; every client's real scan quality still
+  requires per-client ground-truth evaluation. Image-only OCR pages are capped (default 10 on
+  Vercel) to avoid the 300-second function limit. Ambiguous slash dates (e.g. `3/7/2018`) are
+  deliberately left for manual entry rather than guessed.
 - The live model adapter is implemented and schema-constrained; historical benchmark runs
   against OpenCode Go measured **93.79% and 90.08%** field accuracy, 96–97% evidence support and
   30.5–106.7 s p95. Line-item recall is inconsistent, so the deterministic extractor is the

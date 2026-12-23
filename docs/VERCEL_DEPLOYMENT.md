@@ -35,7 +35,8 @@ This application runs as a Vercel-native deployment:
   for tested Postgres/Blob backup and restore procedures and key-escrow requirements.
 - **Legal pages**: `/privacy`, `/terms`, `/data-retention`, `/dpa` (templates requiring legal
   entity details and counsel review before commercial launch).
-- **OCR**: Tesseract.js runs in the function with bundled `assets/tessdata/eng.traineddata`.
+- **OCR**: Tesseract.js runs in the function with bundled English, French and Arabic
+  `assets/tessdata/{eng,fra,ara}.traineddata` (default `DOC_INTEL_OCR_LANGS=eng+fra+ara`).
 - **Structured formats**: DOCX paragraphs/tables and XLSX cells are parsed directly from
   Office XML via JSZip/XML parsing (no LibreOffice, no OCR). XLSX cell styles are applied:
   dates are converted from Excel serials, currency/percentage formats are rendered cleanly,
@@ -68,7 +69,7 @@ Set these in the Vercel project (Production, Preview and Development as appropri
 | `DOC_INTEL_TRUSTED_PROXY_HOPS` | `1` behind Vercel's proxy |
 | `DOC_INTEL_PUBLIC_ORIGIN` | `https://documents.mbattari.com` |
 | `DOC_INTEL_REQUIRE_MFA_FOR_ADMINS` | `true` |
-| `DOC_INTEL_OCR_LANGS` | `eng` (add matching traineddata to `assets/tessdata` before adding languages) |
+| `DOC_INTEL_OCR_LANGS` | `eng+fra+ara` (bundled data; add matching traineddata to `assets/tessdata` before adding languages) |
 | `DOC_INTEL_ENCRYPTION_KEY` | 32-byte hex key for at-rest blob encryption |
 | `DOC_INTEL_APPROVAL_SIGNING_KEY` | HMAC key for approval snapshots |
 | `CRON_SECRET` | Shared secret sent by Vercel Cron |
@@ -124,7 +125,7 @@ npm test
 ```
 
 The test runner forces `DOC_INTEL_BLOB_DRIVER=local`, `DOC_INTEL_QUEUE_MODE=inline`,
-`DOC_INTEL_OCR_LANGS=eng` and `DOC_INTEL_EXTRACTION_PROVIDER=heuristic`.
+`DOC_INTEL_OCR_LANGS=eng+fra+ara` and `DOC_INTEL_EXTRACTION_PROVIDER=heuristic`.
 
 ## Operational notes and limits
 

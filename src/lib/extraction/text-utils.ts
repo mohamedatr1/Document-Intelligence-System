@@ -5,7 +5,7 @@ import { parseAmount } from "./normalize";
 export type LineMatch = { line: TextLine; page: PageText; valueText: string; matched: string };
 export type TextColumn = { text: string; spans: TextSpan[]; bbox: NormalizedBox };
 
-const MONEY_TOKEN_SOURCE = "(?:[0-9\\u0660-\\u0669\\u06F0-\\u06F9]{1,3}(?:[ .,'\\u00a0\\u066C\\u066B][0-9\\u0660-\\u0669\\u06F0-\\u06F9]{3})+|[0-9\\u0660-\\u0669\\u06F0-\\u06F9]+)(?:[.,\\u066B][0-9\\u0660-\\u0669\\u06F0-\\u06F9]{1,2})?";
+const MONEY_TOKEN_SOURCE = "(?:[0-9\\u0660-\\u0669\\u06F0-\\u06F9]{1,3}(?:[ .,'\\u00a0\\u066C\\u066B][0-9\\u0660-\\u0669\\u06F0-\\u06F9]{3}(?![0-9\\u0660-\\u0669\\u06F0-\\u06F9]))+|[0-9\\u0660-\\u0669\\u06F0-\\u06F9]+)(?:[.,\\u066B][0-9\\u0660-\\u0669\\u06F0-\\u06F9]{1,8})?";
 const MONEY_TOKEN = new RegExp(MONEY_TOKEN_SOURCE, "g");
 
 export function moneyTokens(text: string): { raw: string; index: number }[] {
@@ -63,8 +63,46 @@ function makeColumn(spans: TextSpan[]): TextColumn {
 }
 
 function labelPattern(labels: readonly string[], anywhere = false): RegExp {
-  const start = anywhere ? "(?<![\\p{L}\\p{N}])" : "^";
-  return new RegExp(`${start}(?:${labels.join("|")})(?![\\p{L}\\p{N}'’])\\s*(?:[:：\\-#–]\\s*)?(.*)$`, "iu");
+  if (!anywhere) {
+    return new RegExp(`^(?:${labels.join("|")})(?![\\p{L}\\p{N}'’])\\s*(?:[:：\\-#–]\\s*)?(.*)$`, "iu");
+  }
+  // In a paragraph (multi-field line), require an explicit colon after the label so prose
+  // such as "... invoice to be true and correct" or "the seller(...) to the buyer" is not
+  // mistaken for a label/value pair. Start-of-line labels are handled by the anchored pass.
+  const colonized = labels
+    .map((label) => (/\[:：\]\s*$/.test(label) ? `(?:${label})` : `(?:${label})\\s*[:：]`))
+    .join("|");
+  return new RegExp(`(?<![\\p{L}\\p{N}])(?:${colonized})\\s*(.*)$`, "iu");
+}
+
+const INSTRUCTION_PHRASES = /\b(?:e\.g\.|for example|examples?|enter|indicate|describe|must|should|please|include|includes|including|following|below|true and correct|certify|i declare|sign and date|if other|if known|if same|in order to|to be included|to be performed)\b/i;
+const FORM_LABEL_ONLY = /^(?:(?:full\s+)?name(?:\s+and\s+(?:last\s+)?name)?|(?:first|last|family)\s+name|(?:street\s+)?address(?:\s*\d+)?|city(?:\s*,?\s*state(?:\s+zip)?)?|city\s+state\s+zip|zip(?:\s+code)?|(?:tax\s+id|tax\s+identification|tax\s+id\s+no\.?|vat|fein|customer\s+id|purchase\s+order|order|invoice|reference|po)\s*(?:no\.?|number|#)?|contact\s+name|contact\s+phone|phone|fax|email|website|date|signature|title|signature\s+and\s+title(?:\s+of\s+authorized\s+person)?|(?:company|individual|organization|organisation)\s*(?:\/\s*individual)?(?:\s+billed)?(?:\s+name)?|shipper(?:\s*\/\s*exporter)?|exporter|recipient|importer|broker(?:\s+information)?|consignee|consignor|carrier|notify(?:\s+party)?|item(?:ized)?(?:\s+list)?|item\s+description|description|quantity|qty|unit\s+price|total\s+price|subtotal|tax|total|amount|payment\s+method|table\s+number(?:\s*\/\s*order\s+id)?|restaurant\s+name)$/i;
+const GENERIC_LABEL_WORDS = new Set([
+  "name", "full", "first", "last", "family", "address", "street", "city", "state", "zip", "postal", "province", "country", "code",
+  "tax", "id", "no", "number", "vat", "fein", "customer", "purchase", "order", "invoice", "reference", "po", "contact", "phone", "fax",
+  "email", "website", "date", "signature", "title", "company", "individual", "organization", "organisation", "billed", "shipper", "exporter",
+  "recipient", "importer", "broker", "information", "consignee", "consignor", "carrier", "notify", "party", "item", "itemized", "list",
+  "description", "quantity", "qty", "unit", "price", "total", "subtotal", "amount", "payment", "method", "table", "restaurant", "ship",
+  "shipment", "purpose", "count", "of", "and", "or", "the", "for", "to", "from", "bill", "sold", "deliver", "waybill", "tracking",
+  "optional", "required", "number", "detail", "details",
+]);
+
+/**
+ * True when a candidate value is actually a form label, instruction, certification sentence
+ * or bracketed/underscored blank rather than real document data (common on blank templates).
+ */
+export function looksLikeInstructionOrLabel(value: string): boolean {
+  const text = collapseWhitespace(value).trim();
+  if (!text) return true;
+  if (/[\[\]{}]/.test(text) || /_/.test(text)) return true;
+  if (/[:：]/.test(text)) return true;
+  if (text.startsWith("(")) return true;
+  if (INSTRUCTION_PHRASES.test(text)) return true;
+  if (FORM_LABEL_ONLY.test(text)) return true;
+  if (/\b(?:no\.?|number|#|code|id)\s*$/i.test(text) && text.split(/\s+/).length <= 4) return true;
+  const tokens = text.toLowerCase().replace(/[^a-z\s/]/g, " ").split(/\s+/).filter(Boolean);
+  if (tokens.length >= 2 && tokens.length <= 8 && tokens.every((token) => GENERIC_LABEL_WORDS.has(token))) return true;
+  return false;
 }
 
 function cleanValue(v: string): string {
@@ -99,7 +137,7 @@ function prepareValue(raw: string, opts: { extractColon?: boolean } = {}): strin
   return value.replace(/\s+/g, " ").trim();
 }
 
-const LABEL_WORDS = /^(supplier|vendor|seller|buyer|purchaser|customer|client|bill\s*to|billed\s*to|ship\s*to|ship\s*via|shipping\s*terms|f\.?o\.?b\.?|sold\s*to|deliver\s*to|invoice\s*(?:no|number|date)|facture\s*(?:n[°o]?|num[eé]ro|number)|n[°o]|due\s*date|payment\s*due|payment\s*terms|date|datum|total|subtotal|sub\s*total|total\s*h\.?t\.?|montant\s*h\.?t\.?|total\s*t\.?t\.?c\.?|tax(?:\s+exempt|\s+rate)?|vat|tva|mwst|currency|description|d[ée]signation(?:\s*\([^)]*\))?|designation|qty|qte|quantity|quantit[ée]|unit\s*price|prix\s*unit(?:aire)?(?:\s*(?:ht|ttc))?(?:\s*\([^)]*\))?|prix\s*unitaire[^:：]*|amount|montant(?:\s*(?:ht|ttc|dû|total))?(?:\s*\([^)]*\))?|montant\s*(?:ht|ttc|dû)[^:：]*|po\s*(?:no|number)|order\s*date|delivery\s*date|terms|reference|page|merchant|receipt\s*(?:no|number)|payment\s*method|buyer|party\s*[ab]|effective\s*date|expiry\s*date|governing\s*law|contract\s*value|applicant|organization|organisation|registration\s*(?:id|date)|form\s*(?:no|number)|requisitioner|facturer\s*[àa]|envoyer\s*[àa]|acheteur|fournisseur|vendeur|nom\s+ou\s+raison\s+sociale|raison\s+sociale|nom\s+et\s+pr[ée]noms?|d[ée]nomination|المشتري|المورّد|المورد|البائع|الأصل|الطرف\s+الأول|الطرف\s+الثاني|الكمية|السعر(?:\s+الإجمالي)?|المبلغ(?:\s+دون[^:：]*)?|التاريخ|الرقم|التسمية(?:\s*\([^)]*\))?|سعر\s+الوحدة[^:：]*|المبلغ\s+دون\s+الرسوم[^:：]*|تسمية\s+السلع[^:：]*|سعر\s+الوحدة[^:：]*)\s*[:#：]?\s*$/iu;
+const LABEL_WORDS = /^(supplier|vendor|seller|buyer|purchaser|customer|client|bill\s*to|billed\s*to|ship\s*to|ship\s*via|shipping\s*terms|f\.?o\.?b\.?|sold\s*to|deliver\s*to|invoice\s*(?:no|number|date)|facture\s*(?:n[°o]?|num[eé]ro|number)|n[°o]|due\s*date|date\s+d['’][ée]mission|date\s+de\s+(?:la\s+)?prestation|nature\s+des\s+op[ée]rations|payment\s*due|payment\s*terms|date|datum|total|subtotal|sub\s*total|total\s*h\.?t\.?|montant\s*h\.?t\.?|total\s*t\.?t\.?c\.?|tax(?:\s+exempt|\s+rate)?|vat|tva|mwst|currency|description|d[ée]signation(?:\s*\([^)]*\))?|designation|qty|qte|quantity|quantit[ée]|unit\s*price|prix\s*unit(?:aire)?(?:\s*(?:ht|ttc))?(?:\s*\([^)]*\))?|prix\s*unitaire[^:：]*|amount|montant(?:\s*(?:ht|ttc|dû|total))?(?:\s*\([^)]*\))?|montant\s*(?:ht|ttc|dû)[^:：]*|po\s*(?:no|number)|order\s*date|delivery\s*date|terms|reference|page|merchant|receipt\s*(?:no|number)|payment\s*method|buyer|party\s*[ab]|effective\s*date|expiry\s*date|governing\s*law|contract\s*value|applicant|organization|organisation|registration\s*(?:id|date)|form\s*(?:no|number)|requisitioner|facturer\s*[àa]|envoyer\s*[àa]|acheteur|fournisseur|vendeur|nom\s+ou\s+raison\s+sociale|raison\s+sociale|nom\s+et\s+pr[ée]noms?|d[ée]nomination|المشتري|المورّد|المورد|البائع|الأصل|الطرف\s+الأول|الطرف\s+الثاني|الكمية|السعر(?:\s+الإجمالي)?|المبلغ(?:\s+دون[^:：]*)?|التاريخ|الرقم|التسمية(?:\s*\([^)]*\))?|سعر\s+الوحدة[^:：]*|المبلغ\s+دون\s+الرسوم[^:：]*|تسمية\s+السلع[^:：]*|سعر\s+الوحدة[^:：]*)\s*[:#：]?\s*$/iu;
 
 export function looksLikeFieldLabel(text: string): boolean {
   return LABEL_WORDS.test(text.trim());
@@ -298,6 +336,7 @@ export function titleAdjacentName(pages: PageText[]): LineMatch | null {
         const text = candidate.text.trim();
         if (text.length < 3 || text.length > 90) continue;
         if (titleRe.test(text) || looksLikeFieldLabel(text) || isPlaceholderValue(text)) continue;
+        if (looksLikeInstructionOrLabel(text)) continue;
         if (/^\d+$/.test(text) || /@|www\./i.test(text)) continue;
         if (!/\p{L}/u.test(text)) continue;
         return { line, page, valueText: text, matched: line.text };
@@ -315,7 +354,7 @@ export function companyNameFromTop(pages: PageText[]): LineMatch | null {
     const first = lineColumns(line)[0]?.text ?? "";
     const text = first.trim();
     if (text.length < 3 || text.length > 90) continue;
-    if (isPlaceholderValue(text)) continue;
+    if (isPlaceholderValue(text) || looksLikeInstructionOrLabel(text)) continue;
     if (/^(invoice|receipt|rechnung|facture|purchase order|tax invoice|bon de commande)\b/i.test(text)) continue;
     if (suffixes.test(text)) {
       const truncated = text.replace(/\s{2,}.*$/, "").trim();
@@ -342,7 +381,7 @@ export function issuerNameFromTop(pages: PageText[]): LineMatch | null {
     if (!col) continue;
     const text = col.text.trim();
     if (text.length < 3 || text.length > 90) continue;
-    if (isPlaceholderValue(text)) continue;
+    if (isPlaceholderValue(text) || looksLikeInstructionOrLabel(text)) continue;
     if (/[:：]|\[|\]/.test(text)) continue;
     if (/\d/.test(text)) continue;
     if (/invoice|receipt|rechnung|facture|purchase order|statement|credit note|tax invoice|bill to|ship to|bon de commande|vendeur|acheteur|fournisseur|facturer|envoyer|adresse|address|sample|instruction|description of|item description/i.test(text)) continue;
