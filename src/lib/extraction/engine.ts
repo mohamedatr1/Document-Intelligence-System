@@ -2,6 +2,7 @@ import { all, one, run as sqlRun, withTransaction } from "../db/client";
 import type { PageText } from "../documents/layout";
 import { newId, nowIso } from "../util";
 import { getProvider } from "./providers/registry";
+import { heuristicProvider } from "./providers/heuristic";
 import type { DocSchema, FieldDef } from "./schemas";
 import { fieldLabel, isRequiredPath, zodForSchema } from "./schemas";
 import type { ExtractionProposal, FieldProposal, ProviderRuntimeConfig } from "./types";
@@ -260,6 +261,38 @@ export async function runExtraction(params: {
       "failed", null, JSON.stringify({ error: (err as Error).message }), Date.now() - t0, started, (err as Error).message,
     );
     throw err;
+  }
+
+  // Hybrid safety net for live providers: run the deterministic rule pass as well.
+  // Verified model values are kept; deterministic exact-quote fields fill gaps or replace
+  // model values whose evidence does not verify against our own text layer.
+  if (provider.info.live) {
+    try {
+      const fallback = await heuristicProvider.extract({
+        schema: params.schema,
+        documentType: params.documentType,
+        pages: params.pages,
+        fileName: params.fileName,
+        classificationConfidence: params.classificationConfidence,
+        sessionId: params.sessionId,
+      });
+      if (fallback.fields.length) {
+        const fallbackByPath = new Map(fallback.fields.map((f) => [f.path, f]));
+        const aiPaths = new Set(proposal.fields.map((f) => f.path));
+        const merged: FieldProposal[] = proposal.fields.map((field) => {
+          const candidate = fallbackByPath.get(field.path);
+          if (!candidate) return field;
+          const checked = associateEvidence(params.pages, field, { providerIsModel: true });
+          return checked.status === "supported" ? field : candidate;
+        });
+        for (const field of fallback.fields) {
+          if (!aiPaths.has(field.path)) merged.push(field);
+        }
+        proposal = { ...proposal, fields: merged };
+      }
+    } catch {
+      /* deterministic fallback is best-effort; keep the model proposal */
+    }
   }
 
   // Live models occasionally return only header fields for a tabular invoice.
