@@ -379,12 +379,33 @@ export async function runExtraction(params: {
     associateEvidence(params.pages, field, { providerIsModel }).status !== "unsupported",
   );
   const built = buildNormalizedFields(params.schema, usableProposals, params.pages, providerIsModel);
-  // Structurally invalid values must never be persisted as extracted data; drop them
-  // and let the missing-required review path ask for a manual correction instead.
-  const invalidFields = built.fields.filter((field) => field.validationStatus === "invalid");
-  if (invalidFields.length) {
-    built.fields = built.fields.filter((field) => field.validationStatus !== "invalid");
+  // Structurally invalid values and weak/unverified model quotes must never be persisted as
+  // extracted data; keep deterministic rule candidates (which are deliberate quoted hints
+  // such as inferred currencies) and let the manual review path handle the rest.
+  built.fields = built.fields.filter((field) => {
+    if (field.validationStatus === "invalid") return false;
+    if (field.method === "model" && field.association.status !== "supported") return false;
+    return true;
+  });
+  // Recompute structured values after filtering so parsed_json never carries dropped fields.
+  const rebuiltValues: Record<string, unknown> = {};
+  const rebuiltGroups: Record<string, Record<number, Record<string, unknown>>> = {};
+  for (const field of built.fields) {
+    if (field.normalizedValue === null || field.normalizedValue === undefined) continue;
+    const m = /^([a-z_]+)\[(\d+)\]\.([a-zA-Z0-9_]+)$/.exec(field.path);
+    if (m) {
+      rebuiltGroups[m[1]] = rebuiltGroups[m[1]] ?? {};
+      rebuiltGroups[m[1]][Number(m[2])] = rebuiltGroups[m[1]][Number(m[2])] ?? {};
+      rebuiltGroups[m[1]][Number(m[2])][m[3]] = field.normalizedValue;
+    } else {
+      rebuiltValues[field.path] = field.normalizedValue;
+    }
   }
+  for (const [group, byIndex] of Object.entries(rebuiltGroups)) {
+    const ordered = Object.keys(byIndex).map(Number).sort((a, b) => a - b).map((idx) => byIndex[idx]);
+    if (ordered.length) rebuiltValues[group] = ordered;
+  }
+  built.values = rebuiltValues;
   // Do not duplicate the supplier as the customer (a common model error on two-column headers).
   const supplierValue = built.values.supplier_name;
   const customerValue = built.values.customer_name;
