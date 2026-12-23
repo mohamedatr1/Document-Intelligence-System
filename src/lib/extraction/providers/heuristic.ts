@@ -481,43 +481,47 @@ function contractClauses(pages: PageText[]): FieldProposal[] {
   const articleRe = /^(Article\s+(?:\d+(?:er)?|[IVXLC]+|premier))\b\s*[:\-–.]?\s*(.*)$/i;
   let idx = 0;
   for (const page of pages) {
-    for (let i = 0; i < page.lines.length; i++) {
-      const line = page.lines[i];
-      const text = line.text.trim();
-      if (line.bbox.y > 0.9 || /page\s+\d+\s*$/i.test(text)) continue;
-      const match = articleRe.exec(text);
-      if (!match) continue;
-      const heading = text.slice(0, 200);
-      const pageNo = page.pageNo;
-      out.push({
-        path: `clauses[${idx}].heading`,
-        value: heading,
-        evidence: evidenceFor({ line, page, valueText: heading }, heading),
-        confidence: 0.86,
-      });
-      const picked: TextLine[] = [];
-      for (let j = i + 1; j < page.lines.length; j++) {
-        const next = page.lines[j];
-        const t = next.text.trim();
-        if (!t) continue;
-        if (next.bbox.y > 0.9 || /page\s+\d+\s*$/i.test(t)) break;
-        if (articleRe.test(t)) break;
-        if (/^(?:annexe|fait\s+[àa]|lu\s+et\s+approuv|vu\s*:)/i.test(t)) break;
-        picked.push(next);
-        if (picked.map((l) => l.text.trim()).join(" ").length > 1500) break;
+    const usable = page.lines.filter((line) => line.text.trim().length > 0 && line.bbox.y <= 0.9 && !/page\s+\d+\s*$/i.test(line.text.trim()));
+    type Block = { heading?: TextLine; lines: TextLine[] };
+    const blocks: Block[] = [];
+    let current: Block = { lines: [] };
+    for (const line of usable) {
+      if (articleRe.test(line.text.trim())) {
+        if (current.heading || current.lines.length) blocks.push(current);
+        current = { heading: line, lines: [] };
+      } else {
+        current.lines.push(line);
       }
-      if (picked.length) {
-        const content = picked.map((l) => l.text.trim()).join(" ").replace(/\s+/g, " ").slice(0, 1600).trim();
+    }
+    if (current.heading || current.lines.length) blocks.push(current);
+    // The cover page is represented by the dedicated title/authority/reference fields.
+    if (page.pageNo === 1 && !blocks.some((block) => block.heading)) continue;
+    for (const block of blocks) {
+      if (page.pageNo === 1 && !block.heading) continue;
+      let emitted = false;
+      if (block.heading) {
+        const heading = block.heading.text.trim().slice(0, 200);
+        out.push({
+          path: `clauses[${idx}].heading`,
+          value: heading,
+          evidence: evidenceFor({ line: block.heading, page, valueText: heading }, heading),
+          confidence: 0.86,
+        });
+        emitted = true;
+      }
+      if (block.lines.length) {
+        const content = block.lines.map((line) => line.text.trim()).join(" ").replace(/\s+/g, " ").slice(0, 1800).trim();
         if (content.length >= 8) {
           out.push({
             path: `clauses[${idx}].content`,
             value: content,
-            evidence: { snippet: content, pageNo, focusText: content, method: "rule" },
+            evidence: { snippet: content, pageNo: page.pageNo, focusText: content, method: "rule" },
             confidence: 0.84,
           });
+          emitted = true;
         }
       }
-      idx += 1;
+      if (emitted) idx += 1;
     }
   }
   return out;

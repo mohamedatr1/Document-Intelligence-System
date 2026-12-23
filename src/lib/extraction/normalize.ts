@@ -198,7 +198,7 @@ export function normalizeStringValue(raw: unknown): NormalizeResult<string> {
   if (typeof raw !== "string") return { value: null, changed: false, ambiguous: false, note: "Not a string" };
   const cleaned = raw.replace(/\s+/g, " ").trim();
   if (!cleaned) return { value: null, changed: false, ambiguous: false, note: "Empty" };
-  return { value: cleaned.slice(0, 500), changed: cleaned !== raw, ambiguous: false };
+  return { value: cleaned.slice(0, 2000), changed: cleaned !== raw, ambiguous: false };
 }
 
 export function formatAmount(value: number, currency?: string | null): string {
