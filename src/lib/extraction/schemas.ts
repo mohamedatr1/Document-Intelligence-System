@@ -175,6 +175,41 @@ const tenderFields: FieldDef[] = [
   },
 ];
 
+const statementFields: FieldDef[] = [
+  { key: "title", label: "Title", type: "string", required: false, description: "Statement or bill title." },
+  { key: "issuer", label: "Issuer", type: "string", required: false, description: "Bank, card issuer or utility company." },
+  { key: "account_holder", label: "Account holder", type: "string", required: false, description: "Name of the account holder or customer." },
+  { key: "account_number", label: "Account number", type: "string", required: false, description: "Statement account or card number reference." },
+  { key: "statement_date", label: "Statement date", type: "date", required: false, description: "Statement / bill issue date (ISO 8601)." },
+  { key: "period_start", label: "Period start", type: "date", required: false, description: "Billing/statement period start date (ISO 8601)." },
+  { key: "period_end", label: "Period end", type: "date", required: false, description: "Billing/statement period end date (ISO 8601)." },
+  { key: "due_date", label: "Due date", type: "date", required: false, description: "Payment due date (ISO 8601)." },
+  { key: "previous_balance", label: "Previous balance", type: "number", required: false, description: "Opening/previous balance." },
+  { key: "new_balance", label: "New balance", type: "number", required: false, description: "Closing/new balance." },
+  { key: "amount_due", label: "Amount due", type: "number", required: false, description: "Current amount due." },
+  { key: "minimum_payment", label: "Minimum payment", type: "number", required: false, description: "Minimum payment due." },
+  { key: "payments_credits", label: "Payments / credits", type: "number", required: false, description: "Payments and credits applied." },
+  { key: "deposits", label: "Deposits", type: "number", required: false, description: "Deposits / credits added." },
+  { key: "withdrawals", label: "Withdrawals", type: "number", required: false, description: "Withdrawals / debits." },
+  { key: "purchases_charges", label: "Purchases / charges", type: "number", required: false, description: "New purchases or charges." },
+  { key: "fees", label: "Fees", type: "number", required: false, description: "Fees charged." },
+  { key: "interest", label: "Interest", type: "number", required: false, description: "Interest or finance charges." },
+  { key: "credit_limit", label: "Credit limit", type: "number", required: false, description: "Credit access line / credit limit." },
+  { key: "available_credit", label: "Available credit", type: "number", required: false, description: "Available credit." },
+  { key: "currency", label: "Currency", type: "currency", required: false, description: "ISO 4217 currency code." },
+  { key: "summary", label: "Summary", type: "string", required: false, description: "Short factual summary." },
+  {
+    key: "pages",
+    label: "Pages",
+    type: "object_list",
+    required: false,
+    description: "Page-by-page statement text chunks.",
+    itemFields: [
+      { key: "content", label: "Content", type: "string", required: false, description: "Text content from a page chunk." },
+    ],
+  },
+];
+
 const genericFields: FieldDef[] = [
   { key: "title", label: "Title", type: "string", required: false, description: "Document title." },
   { key: "reference", label: "Reference", type: "string", required: false, description: "Document reference number." },
@@ -191,6 +226,7 @@ export const SCHEMAS: DocSchema[] = [
   { key: "registration_form@1", version: 1, documentType: "registration_form", label: "Registration form", fields: registrationFields },
   { key: "official_journal@1", version: 1, documentType: "official_journal", label: "Official journal", fields: officialJournalFields },
   { key: "tender_notice@1", version: 1, documentType: "tender_notice", label: "Tender notice", fields: tenderFields },
+  { key: "statement@1", version: 1, documentType: "statement", label: "Statement / bill", fields: statementFields },
   { key: "generic@1", version: 1, documentType: "generic", label: "General document", fields: genericFields },
 ];
 

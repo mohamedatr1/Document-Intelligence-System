@@ -836,6 +836,98 @@ function tenderNoticeProposals(pages: PageText[]): FieldProposal[] {
   return out;
 }
 
+function statementProposals(pages: PageText[]): FieldProposal[] {
+  const out: FieldProposal[] = [];
+  const titleRe = /(?:credit\s*card|account|bank)?\s*statement|statement\s+of\s+account|utility\s+bill|account\s+summary|relev[ée]\s+(?:de\s*compte|bancaire)|كشف\s*الحساب/i;
+  for (const page of pages) {
+    for (const line of page.lines) {
+      const text = line.text.trim();
+      if (text.length < 6 || text.length > 160 || !titleRe.test(text)) continue;
+      if (/^page\s+\d/i.test(text)) continue;
+      out.push({ path: "title", value: text, evidence: evidenceFor({ line, page, valueText: text }, text), confidence: 0.86 });
+      break;
+    }
+    if (out.some((f) => f.path === "title")) break;
+  }
+
+  // Account holder from "Name:" / "Customer Name:" / "Account Holder:".
+  for (const page of pages) {
+    for (const line of page.lines) {
+      const m = /(?:^|[\s;])(?:name|customer\s*name|account\s*holder)\s*[:：]\s*([^:\n]{2,90})/i.exec(line.text);
+      if (!m) continue;
+      let value = m[1].trim();
+      value = value.split(/\s{2,}|\s+(?:For\s+Lost|Address|Account\s+Number|Date)\b/i)[0].trim();
+      if (value.length < 2 || rejectPartyValue(value)) continue;
+      out.push({ path: "account_holder", value, evidence: evidenceFor({ line, page, valueText: value }, value), confidence: 0.84 });
+      break;
+    }
+    if (out.some((f) => f.path === "account_holder")) break;
+  }
+
+  // Account / card number (inline or on the following line).
+  for (const page of pages) {
+    const lines = page.lines;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const text = line.text.trim();
+      const m = /(?:account|card|statement)\s*(?:number|no\.?|#)\s*[:：]?\s*([A-Z0-9][A-Z0-9\- ]{3,40})/i.exec(text);
+      if (m) {
+        const value = m[1].trim();
+        out.push({ path: "account_number", value, evidence: evidenceFor({ line, page, valueText: value }, value), confidence: 0.86 });
+        break;
+      }
+      if (/^(?:account|card|statement)\s*(?:number|no\.?|#)\s*[:：]?$/i.test(text) && lines[i + 1]) {
+        const next = lines[i + 1];
+        const value = next.text.trim().slice(0, 40);
+        if (value.length >= 4 && !/^page\b/i.test(value)) {
+          out.push({ path: "account_number", value, evidence: evidenceFor({ line: next, page, valueText: value }, value), confidence: 0.78 });
+          break;
+        }
+      }
+    }
+    if (out.some((f) => f.path === "account_number")) break;
+  }
+
+  const amountLabels: Record<string, string[]> = {
+    previous_balance: ["previous\\s*balance", "opening\\s*balance", "balance\\s*forward", "solde\\s*pr[ée]c[ée]dent", "الرصيد\\s*السابق"],
+    new_balance: ["new\\s*balance", "closing\\s*balance", "statement\\s*balance", "nouveau\\s*solde", "الرصيد\\s*الجديد"],
+    amount_due: ["amount\\s*due", "total\\s*due", "balance\\s*due", "total\\s*amount\\s*due", "montant\\s*d[ûu]", "المبلغ\\s*المستحق"],
+    minimum_payment: ["minimum\\s*payment(?:\\s*due)?", "paiement\\s*minimum", "الدفعة\\s*الدنيا"],
+    payments_credits: ["payments?\\s*,?\\s*credits", "payments\\s*(?:and|&)\\s*credits", "paiements?\\s*et\\s*cr[ée]dits"],
+    deposits: ["\\bdeposits\\b", "d[ée]p[ôo]ts", "إيداعات"],
+    withdrawals: ["\\bwithdrawals\\b", "retraits", "سحوبات"],
+    purchases_charges: ["purchases(?:\\s*(?:/|and)\\s*charges)?", "achats", "مشتريات"],
+    fees: ["fees(?:\\s*charged)?", "frais", "رسوم"],
+    interest: ["interest(?:\\s*charged)?", "finance\\s*charges?", "int[ée]r[êe]ts", "فوائد"],
+    credit_limit: ["credit\\s*(?:access\\s*)?line", "credit\\s*limit", "limite\\s*de\\s*cr[ée]dit", "سقف\\s*الائتمان"],
+    available_credit: ["available\\s*credit", "cr[ée]dit\\s*disponible", "الائتمان\\s*المتاح"],
+  };
+  for (const [key, labels] of Object.entries(amountLabels)) {
+    const proposal = amountProposal(key, pages, labels, 0.84);
+    if (proposal) out.push(proposal);
+  }
+
+  // Statement period "For Dec 1 to Dec 31, 2022".
+  for (const page of pages) {
+    for (const line of page.lines) {
+      const m = /(?:for|period|from)\s+([A-Z][a-z]{2,8}\.?\s+\d{1,2})(?:,?\s+(\d{4}))?\s+(?:to|through|[-–])\s+([A-Z][a-z]{2,8}\.?\s+\d{1,2},?\s+\d{4})/i.exec(line.text);
+      if (!m) continue;
+      const endRaw = m[3].replace(/,/g, "");
+      const year = m[2] ?? (/(\d{4})\s*$/.exec(endRaw)?.[1] ?? "");
+      if (!year) continue;
+      const startRaw = `${m[1]} ${year}`.replace(/,/g, "");
+      if (parseDateValue(startRaw).value === null || parseDateValue(endRaw).value === null) continue;
+      out.push({ path: "period_start", value: startRaw, evidence: evidenceFor({ line, page, valueText: m[1] }, m[1]), confidence: 0.82 });
+      out.push({ path: "period_end", value: endRaw, evidence: evidenceFor({ line, page, valueText: m[3] }, m[3]), confidence: 0.82 });
+      break;
+    }
+    if (out.some((f) => f.path === "period_start")) break;
+  }
+
+  for (const chunk of officialJournalPageChunks(pages)) out.push(chunk);
+  return out;
+}
+
 function requiredPathsPresent() {
   return new Set<string>();
 }
@@ -1051,6 +1143,11 @@ export const heuristicProvider: ExtractionProvider = {
       for (const field of tenderNoticeProposals(pages)) fields.push(field);
       push(dateProposal("publication_date", pages, LABELS.publication_date, 0.8, false));
       push(dateProposal("submission_deadline", pages, LABELS.submission_deadline, 0.82, false));
+    } else if (type === "statement") {
+      for (const field of statementProposals(pages)) fields.push(field);
+      push(dateProposal("statement_date", pages, ["statement\\s*date", "date\\s*of\\s*statement", "bill\\s*date"], 0.82, false));
+      push(dateProposal("due_date", pages, ["payment\\s*due\\s*date", "due\\s*date", "payment\\s*due"], 0.84, false));
+      push(detectCurrency(pages));
     } else if (type === "registration_form") {
       push(textProposal("form_number", pages, LABELS.form_number, 0.8));
       push(textProposal("applicant_name", pages, LABELS.applicant_name, 0.85));

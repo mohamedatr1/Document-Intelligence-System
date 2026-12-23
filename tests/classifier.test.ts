@@ -73,6 +73,21 @@ describe("document classifier", () => {
     expect(result.confidence).toBeGreaterThan(0.8);
   });
 
+  it("classifies credit card and bank statements", () => {
+    const result = classifyDocument([page([
+      "Sample credit card statement",
+      "Account Number: 12345-67-8907",
+      "Previous Balance $482.42",
+      "New Balance $1,392.71",
+      "Minimum Payment $25",
+      "Payment Due Date 1/23/26",
+      "Available Credit $10,607.29",
+    ])], "receipt-cfpb-card-statement.pdf");
+    expect(result.category).toBe("statement");
+    expect(result.abstained).toBe(false);
+    expect(result.confidence).toBeGreaterThan(0.8);
+  });
+
   it("does not classify from the filename alone", () => {
     const result = classifyDocument([page(["MEMORANDUM", "Internal note about the kitchen"])], "invoice.pdf");
     expect(result.abstained).toBe(true);
