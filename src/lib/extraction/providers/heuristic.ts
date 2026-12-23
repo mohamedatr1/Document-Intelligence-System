@@ -17,7 +17,7 @@ const LABELS = {
   total: ["grand\\s*total", "total\\s*toutes\\s*taxes\\s*comprises?", "prix\\s*total\\s*toutes\\s*taxes\\s*comprises?", "total(?!\\s*(?:vat|tax|wht|tva|gst|hst|discount|quantity|qty|items?|weight|pages?|number|hours|units?|excl\\.?|before|excluding|h\\.?t\\.?\\b))(?:\\s*(?:amount|due|incl\\.?\\s*vat|ttc))?", "amount\\s*due", "balance\\s*due", "amount\\s*paid", "total\\s*(?:amount\\s*)?paid", "total\\s*payable", "invoice\\s*total", "total\\s*invoice", "net\\s*[àa]\\s*payer", "montant\\s*(?:net\\s*)?[àa]\\s*payer", "solde\\s*[àa]\\s*payer", "gesamtbetrag", "summe", "total\\s*ttc", "montant\\s*total", "montant\\s*ttc", "total\\s*g[ée]n[ée]ral", AR("المجموع مع احتساب كل الرسوم"), AR("السعر الإجمالي مع احتساب كل الرسوم"), AR("المجموع الكلي"), AR("المبلغ الإجمالي"), AR("المجموع"), AR("السعر الإجمالي"), AR("الصافي للدفع"), AR("المبلغ الصافي"), AR("المبلغ المستحق"), AR("الإجمالي النهائي")],
   other_charges: ["shipping(?:\\s*(?:&|and)\\s*handling)?", "freight", "delivery\\s*charge", "service\\s*charge", "handling", "frais\\s*de\\s*port", "frais\\s*de\\s*livraison", "frais\\s*de\\s*transport", "droit\\s*de\\s*timbre", "timbre", "tip", AR("مصاريف النقل"), AR("مصاريف الشحن"), AR("رسوم إضافية")],
   payment_terms: ["payment\\s*terms", "payment\\s*conditions", "terms\\s*of\\s*paiement", "terms\\s*of\\s*payment", "zahlungsbedingungen", "conditions\\s*de\\s*paiement", "modalit[ée]s\\s*de\\s*paiement", "mode\\s*de\\s*paiement", "condiciones\\s*de\\s*pago", "payment\\s*due\\s*within", AR("شروط الدفع"), AR("طريقة الدفع")],
-  delivery_date: ["delivery\\s*date", "ship\\s*date", "ship\\s*by", "date\\s*de\\s*livraison", "date\\s*de\\s*r[ée]ception", "date\\s*d['’]exp[ée]dition", "lieferdatum", "fecha\\s*de\\s*entrega", AR("أجل التسليم"), AR("تاريخ التسليم"), AR("تاريخ الاستلام")],
+  delivery_date: ["delivery\\s*date", "deliver(?:ed)?\\s*by", "ship\\s*date", "ship\\s*by", "date\\s*de\\s*livraison", "date\\s*de\\s*r[ée]ception", "date\\s*d['’]exp[ée]dition", "lieferdatum", "fecha\\s*de\\s*entrega", AR("أجل التسليم"), AR("تاريخ التسليم"), AR("تاريخ الاستلام")],
   delivery_address: ["delivery\\s*address", "lieu\\s*de\\s*livraison", "adresse\\s*de\\s*livraison", AR("مكان التسليم"), AR("عنوان التسليم")],
   receipt_number: ["receipt\\s*(?:no\\.?|number|#)", "transaction\\s*(?:no\\.?|id|#)", "beleg\\s*nr\\.?", "bon\\s*n[°o]?", AR("رقم الإيصال")],
   merchant: ["merchant", "store", "shop", "vendor", "geschäft", "magasin", "tienda", "restaurant\\s*name", "merchant\\s*name", AR("التاجر"), AR("المتجر")],
@@ -154,6 +154,8 @@ function rejectPartyValue(value: string): boolean {
   if (/^(?:taxable|approved|yes|no)$/i.test(text)) return true;
   if (/^(?:in[\s-]*progress|inprogress|unpaid|paid|pending|overdue|active|inactive|open|closed|draft|status)$/i.test(text)) return true;
   if (/^(?:amount\s+due|total\s+(?:amount|due)|balance\s+due|subtotal|net\s+amount|invoice\s+status|payment\s+status|company\s+name)$/i.test(text)) return true;
+  if (/\b(?:accounting|invoice|due|issue|order|delivery|statement|document|effective|expiry)\s*date$/i.test(text)) return true;
+  if (/company\s*\/\s*individual|name\s+and\s+last\s+name|\(example\b|\bbilled\b|delivery\s*type|delivery\s*mode|payment\s*terms?/i.test(text)) return true;
   return looksLikeIdentifierValue(value) || looksLikeInstructionOrLabel(value);
 }
 
@@ -162,7 +164,7 @@ function billToParty(pages: PageText[]): LineMatch | null {
 }
 
 const PARTY_SUFFIX = /\b(?:ltd|limited|inc|incorporated|llc|plc|gmbh|ag|sarl|sasu|sas|sa|srl|spa|bv|nv|oy|ab|pty|corp|corporation|company|co\.?)\b/iu;
-const PARTY_COUNTRY_ONLY = /^(?:united\s+kingdom|switzerland|suisse|schweiz|france|germany|deutschland|spain|españa|italy|italia|united\s+states|usa|canada|algeria|algérie|morocco|maroc|tunisia|tunisie|belgium|belgique|netherlands|nederland|luxembourg|uae|united\s+arab\s+emirates|saudi\s+arabia|china|japan|india)$/iu;
+const PARTY_COUNTRY_ONLY = /^(?:united\s+kingdom|switzerland|suisse|schweiz|france|germany|deutschland|spain|españa|italy|italia|united\s+states(?:\s+of\s+america)?|usa|canada|algeria|algérie|morocco|maroc|tunisia|tunisie|belgium|belgique|netherlands|nederland|luxembourg|uae|united\s+arab\s+emirates|saudi\s+arabia|china|japan|india)$/iu;
 const PARTY_GENERIC_HEADING = /^(?:(?:product|supplier|vessel|company|bank|payment|shipping|billing|invoice|document|receipt|delivery|order|vendor)\s+details?|details?|date|port|grade(?:\/iso)?(?:\s+designation)?|nomination(?:\s+no\.?)?|opening\s+gauges?|closing\s+gauges?|tank\s+no\.?|event\s+log|remarks?|seal\s+numbers?|contact(?:\s+us)?|summary|description|item(?:ized)?\s+list)$/iu;
 
 function isPlausiblePartyName(value: string): boolean {
@@ -173,6 +175,8 @@ function isPlausiblePartyName(value: string): boolean {
   if (PARTY_COUNTRY_ONLY.test(text) || PARTY_GENERIC_HEADING.test(text)) return false;
   if (/^(?:in[\s-]*progress|unpaid|paid|pending|overdue|active|inactive|open|closed|draft|status)$/i.test(text)) return false;
   if (/^(?:amount\s+due|total\s+(?:amount|due)|balance\s+due|subtotal|net\s+amount|invoice\s+status|payment\s+status|company\s+name)$/i.test(text)) return false;
+  if (/\b(?:accounting|invoice|due|issue|order|delivery|statement|document|effective|expiry)\s*date$/i.test(text)) return false;
+  if (/company\s*\/\s*individual|name\s+and\s+last\s+name|\(example\b|\bbilled\b|delivery\s*type|delivery\s*mode|payment\s*terms?/i.test(text)) return false;
   if (/invoice|receipt|rechnung|facture|credit\s*note|statement|purchase\s*order|bill\s*to|ship\s*to|sold\s*to|accounts?\s+payable|synthetic\s+fixture|software\s+testing|sample\s+business|status|progress|unpaid|pending|overdue|فاتورة|ضريبية|وصل|إيصال|عقد|اتفاقية|طلب\s+شراء|سند|جريدة|رسمية|الجمهورية/i.test(text)) return false;
   if (/[@|]|https?:\/\/|www\./i.test(text)) return false;
   if (/^(?:po\s*box|street|road|avenue|ave\b|rue\b|place\b|unit\b|suite\b|floor\b|tel\b|phone\b|fax\b|email\b|warehouse\b|address\b|\d)/i.test(text)) return false;
@@ -345,6 +349,7 @@ function textProposal(
   let value = chosen.valueText.replace(/^[:：\-–\s]+/, "").trim();
   value = truncateAtNextLabel(value).replace(/\s+/g, " ").trim();
   if (!value || value.length < 2 || isPlaceholderValue(value) || opts.rejectValue?.(value)) return null;
+  if (/\[\s*\]/.test(value) || /_{2,}/.test(value)) return null;
   // Do not accept the header of the next field as a value (e.g. "Payment Terms: Freight Terms:").
   if (/[:：]\s*$/.test(value)) return null;
   value = value.slice(0, 160);
@@ -1316,6 +1321,21 @@ function partiesClauseProposals(pages: PageText[]): { partyA: FieldProposal | nu
   return { partyA: null, partyB: null };
 }
 
+function contractDateRangeProposals(pages: PageText[]): { effective: FieldProposal | null; expiry: FieldProposal | null } {
+  for (const page of pages) {
+    for (const line of page.lines) {
+      const m = /\bEffective\s+(\d{1,2}\s+[\p{L}]+\s+\d{4})\s*[-–—]\s*(\d{1,2}\s+[\p{L}]+\s+\d{4})/iu.exec(line.text);
+      if (!m) continue;
+      if (!parseDateValue(m[1]).value || !parseDateValue(m[2]).value) continue;
+      return {
+        effective: { path: "effective_date", value: m[1], evidence: evidenceFor({ line, page, valueText: m[1] }, m[1]), confidence: 0.82 },
+        expiry: { path: "expiry_date", value: m[2], evidence: evidenceFor({ line, page, valueText: m[2] }, m[2]), confidence: 0.82 },
+      };
+    }
+  }
+  return { effective: null, expiry: null };
+}
+
 function contractObjectProposal(pages: PageText[]): FieldProposal | null {
   for (const page of pages) {
     for (let i = 0; i < page.lines.length; i++) {
@@ -1496,6 +1516,7 @@ export const heuristicProvider: ExtractionProvider = {
         return first && /agreement|contract|vertrag|contrat|cahier\s+des\s+charges|convention|عقد|اتفاقية/i.test(first.valueText) ? first : null;
       }));
       const parties = partiesClauseProposals(pages);
+      const contractDates = contractDateRangeProposals(pages);
       push(textProposal("party_a", pages, LABELS.party_a, 0.76, undefined, { rejectValue: rejectPartyValue }) ?? parties.partyA);
       push(textProposal("party_b", pages, LABELS.party_b, 0.62, undefined, { rejectValue: rejectPartyValue }) ?? parties.partyB);
       push(issuingAuthorityProposal(pages) ?? textProposal("issuing_authority", pages, LABELS.issuing_authority, 0.84));
@@ -1508,8 +1529,8 @@ export const heuristicProvider: ExtractionProvider = {
       push(textProposal("party_a_tax_id", pages, LABELS.party_a_tax_id, 0.8, undefined, { rejectValue: rejectIdentifierValue }));
       push(textProposal("party_a_phone", pages, LABELS.party_a_phone, 0.76));
       push(textProposal("party_a_email", pages, LABELS.party_a_email, 0.76));
-      push(dateProposal("effective_date", pages, LABELS.effective_date, 0.8, false));
-      push(dateProposal("expiry_date", pages, LABELS.expiry_date, 0.8, false));
+      push(dateProposal("effective_date", pages, LABELS.effective_date, 0.8, false) ?? contractDates.effective);
+      push(dateProposal("expiry_date", pages, LABELS.expiry_date, 0.8, false) ?? contractDates.expiry);
       push(textProposal("governing_law", pages, LABELS.governing_law, 0.8));
       push(amountProposal("contract_value", pages, LABELS.contract_value, 0.8));
       push(detectCurrency(pages));

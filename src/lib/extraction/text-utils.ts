@@ -75,7 +75,7 @@ function labelPattern(labels: readonly string[], anywhere = false): RegExp {
   return new RegExp(`(?<![\\p{L}\\p{N}])(?:${colonized})\\s*(.*)$`, "iu");
 }
 
-const INSTRUCTION_PHRASES = /\b(?:e\.g\.|for example|examples?|enter|indicate|describe|must|should|please|include|includes|including|following|below|true and correct|certify|i declare|sign and date|if other|if known|if same|in order to|to be included|to be performed)\b/i;
+const INSTRUCTION_PHRASES = /\b(?:e\.g\.|for example|example(?=\s*[:：])|enter|indicate|describe|must|should|please|include|includes|including|following|below|true and correct|certify|i declare|sign and date|if other|if known|if same|in order to|to be included|to be performed)\b/i;
 const FORM_LABEL_ONLY = /^(?:(?:full\s+)?name(?:\s+and\s+(?:last\s+)?name)?|(?:first|last|family)\s+name|(?:street\s+)?address(?:\s*\d+)?|city(?:\s*,?\s*state(?:\s+zip)?)?|city\s+state\s+zip|zip(?:\s+code)?|(?:tax\s+id|tax\s+identification|tax\s+id\s+no\.?|vat|fein|customer\s+id|purchase\s+order|order|invoice|reference|po)\s*(?:no\.?|number|#)?|contact\s+name|contact\s+phone|phone|fax|email|website|date|signature|title|signature\s+and\s+title(?:\s+of\s+authorized\s+person)?|(?:company|individual|organization|organisation)\s*(?:\/\s*individual)?(?:\s+billed)?(?:\s+name)?|shipper(?:\s*\/\s*exporter)?|exporter|recipient|importer|broker(?:\s+information)?|consignee|consignor|carrier|notify(?:\s+party)?|item(?:ized)?(?:\s+list)?|item\s+description|description|quantity|qty|unit\s+price|total\s+price|subtotal|tax|total|amount|payment\s+method|table\s+number(?:\s*\/\s*order\s+id)?|restaurant\s+name)$/i;
 const GENERIC_LABEL_WORDS = new Set([
   "name", "full", "first", "last", "family", "address", "street", "city", "state", "zip", "postal", "province", "country", "code",
@@ -399,7 +399,9 @@ export function issuerNameFromTop(pages: PageText[]): LineMatch | null {
     const rawText = col.text.trim();
     if (rawText.length < 3 || rawText.length > 90) continue;
     if (isPlaceholderValue(rawText) || looksLikeInstructionOrLabel(rawText)) continue;
-    if (/^(?:amount\s+due|total\s+(?:amount|due)|balance\s+due|subtotal|net\s+amount|invoice\s+status|payment\s+status|in\s*progress|unpaid)\b/i.test(rawText)) continue;
+    if (/^(?:amount\s+due|amountdue|total\s+(?:amount|due)|totalinvoiceamount|balance\s+due|subtotal|net\s+amount|invoice\s+status|payment\s+status|in\s*progress|unpaid|accounting\s*date|accountingdate|payment\s*(?:terms|status|type)|paymentterms|delivery\s*(?:type|mode)|deliverytype|additional\s+information|company\s+name)\b/i.test(rawText)) continue;
+    if (/company\s*\/\s*individual|name\s+and\s+last\s+name|\(example\b|\bbilled\b|delivery\s*type|delivery\s*mode|payment\s*terms?/i.test(rawText)) continue;
+    if (/^(?:united\s+states(?:\s+of\s+america)?|united\s+kingdom|switzerland|france|germany|canada|algeria|morocco|tunisia|china|japan|india)$/iu.test(rawText)) continue;
     if (/[:：]|\[|\]/.test(rawText)) continue;
     if (/[0-9\u0660-\u0669\u06F0-\u06F9]/.test(rawText)) continue;
     if (/invoice|receipt|rechnung|facture|purchase\s*order|statement|credit\s*note|tax\s+invoice|bill\s*to|ship\s*to|bon\s+de\s+commande|vendeur|acheteur|fournisseur|facturer|envoyer|adresse|address|sample|instruction|description\s+of|item\s+description|contact(?:\s+us)?|summary|details?|فاتورة|ضريبية|إيصال|وصل|سند|عقد|اتفاقية|طلب\s+شراء|جريدة|رسمية|الجمهورية|وزارة|المورد|البائع|المشتري/i.test(rawText)) continue;
@@ -411,8 +413,10 @@ export function issuerNameFromTop(pages: PageText[]): LineMatch | null {
       ? rawText.replace(/^[^\u0600-\u06FF]+/u, "").replace(/\s+/g, " ").trim()
       : rawText;
     const words = text.split(/\s+/);
+    const connector = /^(?:de|la|le|les|du|des|et|of|the|and|for|&|plc|ltd|limited|inc|llc|gmbh|ag|sarl|sas|sa|srl|spa|bv|nv|oy|ab|co|corp|corporation|company)$/i;
+    const latinLooksLikeName = words.every((w) => /^[A-ZÀ-Þ0-9]/.test(w) || connector.test(w.replace(/[.,]/g, "")));
     if (words.length >= 2 && words.some((w) => w.replace(/[^\p{L}\p{N}]/gu, "").length >= 3)
-      && (words.some((w) => /^[A-ZÀ-Þ]/.test(w)) || arabic)) {
+      && ((!arabic && latinLooksLikeName) || arabic)) {
       if (arabic && /^(?:الجمهورية|وزارة|المشتري|المورد|البائع|الفاتورة|سند طلب|جريدة|رسمية)/.test(text)) continue;
       if (text.length < 3) continue;
       return { line, page, valueText: text, matched: line.text };

@@ -264,6 +264,7 @@ export async function runExtraction(params: {
   }));
 
   let proposal: ExtractionProposal;
+  let primaryProviderSucceeded = true;
   try {
     proposal = await provider.extract({
       schema: params.schema,
@@ -275,6 +276,7 @@ export async function runExtraction(params: {
       providerConfig: params.providerConfig,
     });
   } catch (err) {
+    primaryProviderSucceeded = false;
     if (!provider.info.live) {
       await recordFailure(err);
       throw err;
@@ -289,9 +291,9 @@ export async function runExtraction(params: {
     }
   }
 
-  // Hybrid safety net for live providers: run the deterministic rule pass as well.
-  // Verified model values are kept; deterministic exact-quote fields fill gaps or replace
-  // model values whose evidence does not verify against our own text layer.
+  // Hybrid safety net for live providers: deterministic exact-quote fields are the
+  // authoritative values whenever both passes extract the same path. The live model
+  // fills fields the rule pass does not cover and supplies free-form/table content.
   if (provider.info.live) {
     try {
       const fallback = await deterministicFallback("Deterministic rule pass merged for evidence verification");
@@ -301,6 +303,8 @@ export async function runExtraction(params: {
         const merged: FieldProposal[] = proposal.fields.map((field) => {
           const candidate = fallbackByPath.get(field.path);
           if (!candidate) return field;
+          const candidateChecked = associateEvidence(params.pages, candidate, { providerIsModel: false });
+          if (candidateChecked.status === "supported") return candidate;
           const checked = associateEvidence(params.pages, field, { providerIsModel: true });
           return checked.status === "supported" ? field : candidate;
         });
@@ -316,12 +320,13 @@ export async function runExtraction(params: {
   }
 
   // Live models occasionally return only header fields for a tabular invoice.
-  // When the schema declares line items and none came back, run one focused pass
-  // that asks only for the table rows, then merge those proposals in.
+  // Run one focused line-item pass only after a successful primary model call; a
+  // failed provider already used deterministic extraction and must not be mixed with
+  // a second, unverified model response.
   const hasObjectList = params.schema.fields.some((f) => f.type === "object_list");
   const hasLineItems = proposal.fields.some((f) => /^line_items\[\d+\]\./.test(f.path));
   let lineItemRetry: Record<string, unknown> | null = null;
-  if (provider.info.live && hasObjectList && !hasLineItems) {
+  if (provider.info.live && primaryProviderSucceeded && hasObjectList && !hasLineItems) {
     const retryStart = Date.now();
     try {
       const retry = await provider.extract({
@@ -335,7 +340,21 @@ export async function runExtraction(params: {
         providerConfig: params.providerConfig,
       });
       const existingPaths = new Set(proposal.fields.map((f) => f.path));
-      const extra = retry.fields.filter((f) => /^line_items\[\d+\]\./.test(f.path) && !existingPaths.has(f.path));
+      const candidates = retry.fields.filter((f) => /^line_items\[\d+\]\./.test(f.path) && !existingPaths.has(f.path));
+      const groups = new Map<number, FieldProposal[]>();
+      for (const field of candidates) {
+        const idx = Number(/^line_items\[(\d+)\]\./.exec(field.path)?.[1]);
+        if (!Number.isFinite(idx)) continue;
+        const list = groups.get(idx) ?? [];
+        list.push(field);
+        groups.set(idx, list);
+      }
+      const extra: FieldProposal[] = [];
+      for (const group of groups.values()) {
+        const hasDescription = group.some((f) => f.path.endsWith(".description"));
+        const allSupported = group.every((f) => associateEvidence(params.pages, f, { providerIsModel: true }).status === "supported");
+        if (hasDescription && allSupported) extra.push(...group);
+      }
       if (extra.length) {
         proposal = {
           ...proposal,
@@ -356,7 +375,23 @@ export async function runExtraction(params: {
   }
 
   const providerIsModel = provider.info.live;
-  const built = buildNormalizedFields(params.schema, proposal.fields, params.pages, providerIsModel);
+  const usableProposals = proposal.fields.filter((field) =>
+    associateEvidence(params.pages, field, { providerIsModel }).status !== "unsupported",
+  );
+  const built = buildNormalizedFields(params.schema, usableProposals, params.pages, providerIsModel);
+  // Structurally invalid values must never be persisted as extracted data; drop them
+  // and let the missing-required review path ask for a manual correction instead.
+  const invalidFields = built.fields.filter((field) => field.validationStatus === "invalid");
+  if (invalidFields.length) {
+    built.fields = built.fields.filter((field) => field.validationStatus !== "invalid");
+  }
+  // Do not duplicate the supplier as the customer (a common model error on two-column headers).
+  const supplierValue = built.values.supplier_name;
+  const customerValue = built.values.customer_name;
+  if (typeof supplierValue === "string" && typeof customerValue === "string" && supplierValue.trim().toLowerCase() === customerValue.trim().toLowerCase()) {
+    delete built.values.customer_name;
+    built.fields = built.fields.filter((field) => field.path !== "customer_name");
+  }
   // Blank forms and sparse documents keep missing required schema fields visible as empty
   // review items so a human can fill them explicitly instead of guessing a wrong value.
   const missingRequiredFields: string[] = [];
