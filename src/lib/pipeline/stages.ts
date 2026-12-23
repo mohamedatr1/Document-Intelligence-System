@@ -6,6 +6,7 @@ import { inspectDocument } from "../documents/inspect";
 import { XLSX_MIME } from "../documents/office";
 import { getSchema } from "../extraction/schemas";
 import { runExtraction } from "../extraction/engine";
+import { resolveProviderRuntime, type AiProviderKey } from "../extraction/ai-settings";
 import { getProvider } from "../extraction/providers/registry";
 import { evaluateRules, passedChecks, type FieldSnapshot, type ValidationIssue } from "../validation/rules";
 import { readBlob, putBlob, releaseBlob } from "../storage/blob-store";
@@ -220,6 +221,7 @@ export async function stageExtract(runRow: RunRow): Promise<StageResult> {
   const pages = await loadPages(runRow.document_version_id);
   if (!pages.length) throw new Error("No page text is available; the inspect stage must complete before extraction");
   const provider = getProvider(runRow.provider);
+  const runtime = await resolveProviderRuntime(runRow.org_id, runRow.provider as AiProviderKey);
 
   const classification = safeJsonParse<ClassificationResult | null>(runRow.classification_json, null);
   const extractionStartedAt = Date.now();
@@ -231,7 +233,8 @@ export async function stageExtract(runRow: RunRow): Promise<StageResult> {
     schema,
     pages,
     providerKey: runRow.provider,
-    model: provider.info.model,
+    model: runtime.model || provider.info.model,
+    providerConfig: runtime.providerConfig,
     promptVersion: runRow.extractor_version,
     documentType: schema.documentType,
     classificationConfidence: classification?.confidence,

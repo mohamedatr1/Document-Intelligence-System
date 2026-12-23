@@ -4,7 +4,7 @@ import { newId, nowIso } from "../util";
 import { getProvider } from "./providers/registry";
 import type { DocSchema, FieldDef } from "./schemas";
 import { fieldLabel, isRequiredPath, zodForSchema } from "./schemas";
-import type { ExtractionProposal, FieldProposal } from "./types";
+import type { ExtractionProposal, FieldProposal, ProviderRuntimeConfig } from "./types";
 import { normalizeCurrencyValue, normalizeStringValue, parseAmount, parseDateValue } from "./normalize";
 import { associateEvidence, type AssociationResult } from "../evidence/associate";
 
@@ -205,6 +205,7 @@ export async function runExtraction(params: {
   pages: PageText[];
   providerKey: string;
   model: string;
+  providerConfig?: ProviderRuntimeConfig;
   promptVersion: string;
   documentType: string;
   classificationConfidence?: number;
@@ -246,6 +247,7 @@ export async function runExtraction(params: {
       fileName: params.fileName,
       classificationConfidence: params.classificationConfidence,
       sessionId: params.sessionId,
+      providerConfig: params.providerConfig,
     });
   } catch (err) {
     const extractionRunId = newId("xrun");
@@ -277,6 +279,7 @@ export async function runExtraction(params: {
         classificationConfidence: params.classificationConfidence,
         sessionId: params.sessionId,
         focusLineItems: true,
+        providerConfig: params.providerConfig,
       });
       const existingPaths = new Set(proposal.fields.map((f) => f.path));
       const extra = retry.fields.filter((f) => /^line_items\[\d+\]\./.test(f.path) && !existingPaths.has(f.path));

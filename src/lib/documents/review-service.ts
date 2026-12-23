@@ -13,6 +13,7 @@ import type { AuthUser } from "../auth/session";
 import { roleAtLeast } from "../auth/session";
 import { loadPages } from "../pipeline/stages";
 import { enqueuePipelineRun, cancelPipelineRun } from "../pipeline/queue";
+import { resolveDefaultProviderKey } from "../extraction/ai-settings";
 import { publishJob } from "../pipeline/queue-transport";
 import {
   fieldById, getDocumentRow, latestCorrections, latestRun, listDecisions, listEvidence, listFields, listPages,
@@ -456,6 +457,7 @@ export async function reprocessDocument(input: { orgId: string; actor: Actor; do
   if (input.providerKey && !["heuristic", "openai", "opencode-go"].includes(input.providerKey)) throw errors.validation("Unknown extraction provider");
   const latestVersion = await listPages(doc.current_version_id);
   if (!latestVersion.length) throw errors.conflict("Document has not been inspected yet; re-ingest the file");
+  const defaultProviderKey = input.providerKey ?? await resolveDefaultProviderKey(input.orgId);
 
   const queued = await withTransaction(async () => {
     // Reprocessing a previously approved version invalidates that approval; the decision is auditable.
@@ -467,7 +469,7 @@ export async function reprocessDocument(input: { orgId: string; actor: Actor; do
       documentId: doc.id,
       documentVersionId: doc.current_version_id!,
       triggeredBy: `${input.actor.type}:${input.actor.id}`,
-      providerKey: input.providerKey ?? (previous?.provider ?? "heuristic"),
+      providerKey: defaultProviderKey,
       requestedCategory: input.category ?? null,
       attemptOfRunId: previous?.id ?? null,
     });

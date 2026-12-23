@@ -33,6 +33,15 @@ export type ExtractionProposal = {
   warnings: string[];
 };
 
+export type ProviderRuntimeConfig = {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  timeoutMs: number;
+  sessionHeader: string;
+  userAgent: string;
+};
+
 export type ExtractionInput = {
   schema: DocSchema;
   documentType: string;
@@ -44,6 +53,8 @@ export type ExtractionInput = {
   classificationConfidence?: number;
   /** Focused retry: ask only for table line items (used when the first pass omitted them). */
   focusLineItems?: boolean;
+  /** Per-workspace live provider settings resolved at extraction time. */
+  providerConfig?: ProviderRuntimeConfig;
 };
 
 export type ProviderInfo = {

@@ -2,10 +2,11 @@ import { requirePageUser } from "@/lib/auth/page-auth";
 import { listOrgUsers, roleAtLeast } from "@/lib/auth/session";
 import { listApiKeys, listCategories, listSchemas, listWorkers, orgSettings, storageInfo } from "@/lib/documents/queries";
 import { databaseSize } from "@/lib/maintenance-server";
-import { providerStatus } from "@/lib/config";
+import { getAiSettingsView } from "@/lib/extraction/ai-settings";
 import { Card, PageHeader, formatDate, formatPercent } from "@/components/ui";
 import { StatusBadge } from "@/components/status-badge";
 import { ApiKeyManager, RetentionForm } from "@/components/settings-forms";
+import { AiProviderForm } from "@/components/ai-provider-form";
 import { UserManager } from "@/components/user-manager";
 import { DangerZoneForm } from "@/components/danger-zone-form";
 import { getOrgQuota, getOrgUsage } from "@/lib/org-quotas";
@@ -16,7 +17,7 @@ export const dynamic = "force-dynamic";
 export default async function SettingsPage() {
   const user = await requirePageUser();
   const isAdmin = roleAtLeast(user.role, "admin");
-  const provider = providerStatus();
+  const aiSettings = isAdmin ? await getAiSettingsView(user.orgId) : null;
   const users = isAdmin ? await listOrgUsers(user.orgId) : [];
   const keys = isAdmin ? await listApiKeys(user.orgId) : [];
   const categories = await listCategories(user.orgId);
@@ -48,18 +49,13 @@ export default async function SettingsPage() {
 
         <Card>
           <h2 className="section-title mb-3">Extraction provider</h2>
-          <dl className="space-y-1.5 text-[0.8rem]">
-            <div className="flex justify-between gap-4"><dt className="text-ink-500">Active provider</dt><dd className="font-medium">{provider.activeProvider}</dd></div>
-            <div className="flex justify-between gap-4"><dt className="text-ink-500">Active model</dt><dd className="mono">{provider.activeModel}</dd></div>
-            <div className="flex justify-between gap-4"><dt className="text-ink-500">Live model</dt><dd className="mono">{provider.liveModel}</dd></div>
-            <div className="flex justify-between gap-4"><dt className="text-ink-500">Live endpoint</dt><dd className="mono">{provider.liveBaseUrlHost}</dd></div>
-            <div className="flex justify-between gap-4"><dt className="text-ink-500">Live provider key</dt><dd>{provider.liveModelConfigured ? "configured" : "not configured"}</dd></div>
-            <div className="flex justify-between gap-4"><dt className="text-ink-500">Live provider verified</dt><dd>{provider.liveModelTested ? "yes (evaluated)" : "no — unverified in this environment"}</dd></div>
-            <div className="flex justify-between gap-4"><dt className="text-ink-500">OCR languages</dt><dd className="mono">{storage.ocrLanguages}</dd></div>
-          </dl>
-          <p className="mt-2 rounded-md bg-ink-50 p-2 text-[0.74rem] leading-relaxed text-ink-600">{provider.note}</p>
-          <p className="mt-2 text-[0.72rem] leading-relaxed text-ink-500">
-            OpenCode Go uses its own <span className="mono">OPENCODE_GO_API_KEY</span>, <span className="mono">OPENCODE_GO_BASE_URL</span> and <span className="mono">OPENCODE_GO_MODEL</span> variables. Run <span className="mono">npm run provider:check</span> to verify the connection, then set <span className="mono">DOC_INTEL_EXTRACTION_PROVIDER=opencode-go</span> and restart. The deterministic provider remains available as <span className="mono">heuristic</span>.
+          {isAdmin && aiSettings ? (
+            <AiProviderForm initial={aiSettings} />
+          ) : (
+            <p className="text-[0.8rem] text-ink-500">Admin role required to change AI provider settings.</p>
+          )}
+          <p className="mt-3 text-[0.72rem] leading-relaxed text-ink-500">
+            OCR runs locally with <span className="mono">{storage.ocrLanguages}</span>. When AI is disabled, all extraction stays offline with the deterministic rule engine. Workspace settings override Vercel environment defaults until cleared; provider keys are stored encrypted with <span className="mono">DOC_INTEL_ENCRYPTION_KEY</span>.
           </p>
         </Card>
 

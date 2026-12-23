@@ -1,4 +1,5 @@
-import { config, providerStatus } from "../config";
+import { config } from "../config";
+import { resolveDefaultProviderKey } from "../extraction/ai-settings";
 import { all, one, run, withTransaction } from "../db/client";
 import { errors } from "../errors";
 import { recordAudit } from "../observability/audit";
@@ -101,6 +102,7 @@ async function saveIdempotency(orgId: string, context: IdempotencyContext, resul
 }
 
 export async function ingestDocument(input: IngestInput): Promise<IngestResult> {
+  const defaultProviderKey = input.providerKey ?? await resolveDefaultProviderKey(input.orgId);
   const idempotency = idempotencyContext(input);
   if (idempotency) {
     const cached = await idempotentResponse(input.orgId, idempotency.key, idempotency.requestHash);
@@ -196,7 +198,7 @@ export async function ingestDocument(input: IngestInput): Promise<IngestResult> 
         documentId,
         documentVersionId: versionId,
         triggeredBy: `${input.actorType}:${input.actorId}`,
-        providerKey: input.providerKey ?? providerStatus().activeProvider,
+        providerKey: defaultProviderKey,
         requestedCategory: input.requestedCategory ?? null,
       });
       const created: IngestResult = {
@@ -266,6 +268,7 @@ async function ingestNewVersion(input: IngestInput, file: ValidatedFile, idempot
     throw errors.conflict("The uploaded file is identical to the current version; a new version was not created");
   }
   const maxVersion = (await one<{ v: number | null }>("SELECT MAX(version_no) v FROM document_versions WHERE document_id = ?", doc.id))?.v ?? 0;
+  const defaultProviderKey = input.providerKey ?? await resolveDefaultProviderKey(input.orgId);
 
   // New version of an approved document requires review again; never inherit approval.
   await assertIngestQuota(input.orgId, file.size, false);
@@ -302,7 +305,7 @@ async function ingestNewVersion(input: IngestInput, file: ValidatedFile, idempot
         documentId: doc.id,
         documentVersionId: versionId,
         triggeredBy: `${input.actorType}:${input.actorId}`,
-        providerKey: input.providerKey ?? providerStatus().activeProvider,
+        providerKey: defaultProviderKey,
         requestedCategory: input.requestedCategory ?? null,
       });
       const created: IngestResult = {
