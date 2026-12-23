@@ -95,7 +95,7 @@ const poFields: FieldDef[] = [
 
 const contractFields: FieldDef[] = [
   { key: "contract_title", label: "Title", type: "string", required: true, description: "Contract title or type." },
-  { key: "party_a", label: "Party A", type: "string", required: true, description: "First contracting party (e.g. raison sociale / opérateur / importateur)." },
+  { key: "party_a", label: "Party A", type: "string", required: false, description: "First contracting party (e.g. raison sociale / opérateur / importateur). Omit only when the document is a public specification with no named party." },
   { key: "party_b", label: "Party B", type: "string", required: false, description: "Second contracting party." },
   { key: "issuing_authority", label: "Issuing authority", type: "string", required: false, description: "Authority or organisation that issued the contract/cahier des charges." },
   { key: "contract_reference", label: "Contract reference", type: "string", required: false, description: "Contract, document or dossier reference code." },

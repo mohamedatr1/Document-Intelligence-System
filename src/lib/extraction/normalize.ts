@@ -62,13 +62,15 @@ export function parseAmount(raw: unknown): NormalizeResult<number> {
   } else if (lastComma >= 0) {
     const after = s.length - lastComma - 1;
     const occurrences = s.split(",").length - 1;
-    if (occurrences === 1 && (after === 1 || after === 2 || after >= 4)) decimalSep = ",";
+    const leadingZeroDecimal = /^0[.,]/.test(s);
+    if (occurrences === 1 && (after === 1 || after === 2 || after >= 4 || leadingZeroDecimal)) decimalSep = ",";
     else if (occurrences === 1 && after === 3) { ambiguous = true; decimalSep = null; }
     else decimalSep = null;
   } else if (lastDot >= 0) {
     const after = s.length - lastDot - 1;
     const occurrences = s.split(".").length - 1;
-    if (occurrences === 1 && (after === 1 || after === 2 || after >= 4)) decimalSep = ".";
+    const leadingZeroDecimal = /^0[.,]/.test(s);
+    if (occurrences === 1 && (after === 1 || after === 2 || after >= 4 || leadingZeroDecimal)) decimalSep = ".";
     else if (occurrences === 1 && after === 3) { ambiguous = true; decimalSep = null; }
     else if (occurrences > 1 && after <= 2) decimalSep = ".";
     else decimalSep = null;

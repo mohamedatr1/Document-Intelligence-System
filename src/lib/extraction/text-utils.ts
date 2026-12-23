@@ -339,7 +339,7 @@ export function hasLabelInPages(pages: PageText[], labels: readonly string[]): b
 
 /** A party/company name placed next to an invoice or purchase-order title cell. */
 export function titleAdjacentName(pages: PageText[]): LineMatch | null {
-  const titleRe = /^(?:(?:tax\s+)?invoice|tax\s+invoice|facture|purchase\s+order|bon\s+de\s+commande|rechnung|receipt|فاتورة(?:\s+ضريبية)?|سند\s+طلب)$/iu;
+  const titleRe = /^(?:(?:tax\s+)?invoice|tax\s+invoice|facture|purchase\s*order|bon\s+de\s+commande|rechnung|receipt|فاتورة(?:\s+ضريبية)?|ضريبية|إيصال|وصل|سند|طلب\s+شراء|عقد|اتفاقية)$/iu;
   for (const page of pages) {
     for (const line of page.lines) {
       const cols = lineColumns(line);
@@ -352,6 +352,7 @@ export function titleAdjacentName(pages: PageText[]): LineMatch | null {
         const text = candidate.text.trim();
         if (text.length < 3 || text.length > 90) continue;
         if (titleRe.test(text) || looksLikeFieldLabel(text) || isPlaceholderValue(text)) continue;
+        if (/invoice|facture|rechnung|receipt|purchase\s*order|credit\s*note|statement|فاتورة|ضريبية|إيصال|وصل|سند|عقد|اتفاقية|طلب\s+شراء/i.test(text)) continue;
         if (looksLikeInstructionOrLabel(text)) continue;
         if (/^\d+$/.test(text) || /@|www\./i.test(text)) continue;
         if (!/\p{L}/u.test(text)) continue;
@@ -392,21 +393,28 @@ export function issuerNameFromTop(pages: PageText[]): LineMatch | null {
       partyBlockStartedAt = line.bbox.y;
       continue;
     }
-    if (line.bbox.y < 0.06 || line.bbox.y > 0.34) continue;
+    if (line.bbox.y < 0.03 || line.bbox.y > 0.28) continue;
     const col = firstCol;
     if (!col) continue;
-    const text = col.text.trim();
-    if (text.length < 3 || text.length > 90) continue;
-    if (isPlaceholderValue(text) || looksLikeInstructionOrLabel(text)) continue;
-    if (/[:：]|\[|\]/.test(text)) continue;
-    if (/\d/.test(text)) continue;
-    if (/invoice|receipt|rechnung|facture|purchase order|statement|credit note|tax invoice|bill to|ship to|bon de commande|vendeur|acheteur|fournisseur|facturer|envoyer|adresse|address|sample|instruction|description of|item description/i.test(text)) continue;
-    if (looksLikeFieldLabel(text)) continue;
-    if (/^(po box|street|road|avenue|tel|phone|email|website|www|unit|suite|floor)/i.test(text)) continue;
-    if (/@|\b(?:com|net|org|co\.uk|de|fr|es)\b/i.test(text)) continue;
+    const rawText = col.text.trim();
+    if (rawText.length < 3 || rawText.length > 90) continue;
+    if (isPlaceholderValue(rawText) || looksLikeInstructionOrLabel(rawText)) continue;
+    if (/^(?:amount\s+due|total\s+(?:amount|due)|balance\s+due|subtotal|net\s+amount|invoice\s+status|payment\s+status|in\s*progress|unpaid)\b/i.test(rawText)) continue;
+    if (/[:：]|\[|\]/.test(rawText)) continue;
+    if (/[0-9\u0660-\u0669\u06F0-\u06F9]/.test(rawText)) continue;
+    if (/invoice|receipt|rechnung|facture|purchase\s*order|statement|credit\s*note|tax\s+invoice|bill\s*to|ship\s*to|bon\s+de\s+commande|vendeur|acheteur|fournisseur|facturer|envoyer|adresse|address|sample|instruction|description\s+of|item\s+description|contact(?:\s+us)?|summary|details?|فاتورة|ضريبية|إيصال|وصل|سند|عقد|اتفاقية|طلب\s+شراء|جريدة|رسمية|الجمهورية|وزارة|المورد|البائع|المشتري/i.test(rawText)) continue;
+    if (looksLikeFieldLabel(rawText)) continue;
+    if (/^(po box|street|road|avenue|tel|phone|email|website|www|unit|suite|floor)/i.test(rawText)) continue;
+    if (/@|\b(?:com|net|org|co\.uk|de|fr|es)\b/i.test(rawText)) continue;
+    const arabic = /[\u0600-\u06FF]/.test(rawText);
+    const text = arabic
+      ? rawText.replace(/^[^\u0600-\u06FF]+/u, "").replace(/\s+/g, " ").trim()
+      : rawText;
     const words = text.split(/\s+/);
-    if (words.length >= 2 && (words.some((w) => /^[A-ZÀ-Þ]/.test(w)) || /[\u0600-\u06FF]/.test(text))) {
-      if (/[\u0600-\u06FF]/.test(text) && /^(?:الجمهورية|وزارة|المشتري|المورد|البائع|الفاتورة|سند طلب)/.test(text)) continue;
+    if (words.length >= 2 && words.some((w) => w.replace(/[^\p{L}\p{N}]/gu, "").length >= 3)
+      && (words.some((w) => /^[A-ZÀ-Þ]/.test(w)) || arabic)) {
+      if (arabic && /^(?:الجمهورية|وزارة|المشتري|المورد|البائع|الفاتورة|سند طلب|جريدة|رسمية)/.test(text)) continue;
+      if (text.length < 3) continue;
       return { line, page, valueText: text, matched: line.text };
     }
   }

@@ -22,7 +22,7 @@ export type InspectedDocument = {
   securityFlags?: string[];
 };
 
-const MIN_TEXT_CHARS = 24;
+const MIN_TEXT_CHARS = 100;
 
 /**
  * A text layer that is mostly replacement/private-use symbols or unreadable glyph garbage

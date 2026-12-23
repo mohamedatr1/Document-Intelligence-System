@@ -105,8 +105,11 @@ const CURRENCY_ALIASES: Record<string, string[]> = {
   MAD: ["MAD", "DH", "DHS", "درهم"],
   TND: ["TND", "DT", "دينار تونسي"],
   CHF: ["CHF"],
-  CAD: ["CAD", "C$"],
-  AUD: ["AUD", "A$"],
+  CAD: ["CAD", "C$", "$"],
+  AUD: ["AUD", "A$", "$"],
+  NZD: ["NZD", "NZ$", "$"],
+  SGD: ["SGD", "S$", "$"],
+  HKD: ["HKD", "HK$", "$"],
   SAR: ["SAR", "SR"],
   AED: ["AED", "DH"],
   EGP: ["EGP", "LE"],
@@ -152,6 +155,8 @@ function valueAppearsIn(snippet: string, value: unknown): boolean {
     const normalizedValue = normalizeDigits(value);
     const collapsed = collapseWhitespace(normalizedValue).toLowerCase();
     if (text.includes(collapsed) || historyText.includes(collapsed)) return true;
+    const digitsCompact = collapsed.replace(/\s+(?=\d)/g, "");
+    if (digitsCompact !== collapsed && (text.includes(digitsCompact) || historyText.includes(digitsCompact))) return true;
     if (/^\d{4}-\d{2}-\d{2}$/.test(normalizedValue)) {
       const variants = dateVariants(normalizedValue);
       return variants.some((v) => containsToken(text, v) || containsToken(historyText, v));

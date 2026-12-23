@@ -300,6 +300,109 @@ describe("real-document extraction hardening", () => {
     expect(String(values.get("clauses[1].heading"))).toContain("Lieu de retrait");
   });
 
+  it("rejects vendor-number and signature lines and reads buyer from Bill To", async () => {
+    const { values } = await extract("purchase_order@1", [
+      "Purchase Order",
+      "VENDOR NUMBER 730001",
+      [
+        { text: "VENDOR", x: 0.08, w: 0.06 },
+        { text: "SHIP TO", x: 0.39, w: 0.06 },
+        { text: "BILL TO", x: 0.66, w: 0.06 },
+      ],
+      [
+        { text: "Polychemtex Inc.", x: 0.08, w: 0.13 },
+        { text: "ACME Inc", x: 0.39, w: 0.07 },
+        { text: "ACME Inc", x: 0.66, w: 0.07 },
+      ],
+      "APPROVED BY BUYER TAXABLE RESALE NUMBER",
+      "Jennifer Smith YES",
+    ]);
+    expect(values.get("supplier_name")).toBe("Polychemtex Inc.");
+    expect(values.get("buyer_name")).toBe("ACME Inc");
+  });
+
+  it("uses the rightmost tax amount and ignores page references in table headings", async () => {
+    const { values } = await extract("invoice@1", [
+      "Invoice number INV-1",
+      "Invoice date 10/30/2026",
+      "Currency USD",
+      "Subtotal GST HST(page 2) PST/QST Total",
+      "Subtotal 1,580.00",
+      "Sales tax 10.35% on 1,580.00 163.53",
+      "Total 1,743.53",
+    ]);
+    expect(values.get("subtotal")).toBe(1580);
+    expect(values.get("tax_amount")).toBe(163.53);
+    expect(values.get("total_amount")).toBe(1743.53);
+  });
+
+  it("reads colon-style invoice numbers and maps rebate/discount columns", async () => {
+    const { values } = await extract("invoice@1", [
+      "TAX INVOICE",
+      "Invoice: INV-2026-001",
+      "Currency: AED",
+      "Date: 2026-08-01",
+      [
+        { text: "Description", x: 0.25, w: 0.1 },
+        { text: "Qty", x: 0.55, w: 0.03 },
+        { text: "Unit Price", x: 0.65, w: 0.07 },
+        { text: "Rebate", x: 0.75, w: 0.06 },
+        { text: "Total", x: 0.86, w: 0.05 },
+      ],
+      [
+        { text: "Catalyst", x: 0.25, w: 0.1 },
+        { text: "10", x: 0.56, w: 0.02 },
+        { text: "59.99", x: 0.66, w: 0.04 },
+        { text: "9.99", x: 0.76, w: 0.03 },
+        { text: "500.00", x: 0.86, w: 0.05 },
+      ],
+      "Subtotal 500.00",
+      "Total 500.00",
+    ]);
+    expect(values.get("invoice_number")).toBe("INV-2026-001");
+    expect(values.get("line_items[0].discount")).toBe(9.99);
+    expect(values.get("line_items[0].amount")).toBe(500);
+  });
+
+  it("extracts both parties from a Parties clause", async () => {
+    const { values } = await extract("contract@1", [
+      "Master Services Agreement",
+      "Parties The Company ('Client') and Contoso Logistics LLC ('Supplier').",
+    ]);
+    expect(values.get("party_a")).toBe("The Company");
+    expect(values.get("party_b")).toBe("Contoso Logistics LLC");
+  });
+
+  it("scopes a bundled multi-invoice PDF to the first invoice", async () => {
+    const p1 = buildPage([
+      "VAT Invoice",
+      "VAT Invoice Number: EINFR18-211",
+      "VAT Invoice Date: August 3, 2018",
+      "Total Amount EUR 43.06",
+    ]);
+    const raw2 = buildPage([
+      "VAT Invoice",
+      "VAT Invoice Number: EINGB18-553",
+      "Invoice Date: August 3, 2018",
+      "Total Amount Due GBP 157.54",
+    ]);
+    const p2 = { ...raw2, pageNo: 2 };
+    const schema = getSchema("invoice@1")!;
+    const proposal = await heuristicProvider.extract({
+      schema, documentType: "invoice", pages: [p1, p2], fileName: "bundled.pdf",
+    });
+    const values = new Map(proposal.fields.map((f) => [f.path, f.value]));
+    expect(values.get("invoice_number")).toBe("EINFR18-211");
+    expect(values.get("total_amount")).toBe(43.06);
+    expect(proposal.warnings.some((w) => /multiple invoice numbers/i.test(w))).toBe(true);
+  });
+
+  it("treats leading-zero three-decimal values as decimals", () => {
+    expect(parseAmount("0.095").value).toBe(0.095);
+    expect(parseAmount("0.125").value).toBe(0.125);
+    expect(parseAmount("1.250").ambiguous).toBe(true);
+  });
+
   it("extracts Arabic official-journal metadata and page-by-page content", async () => {
     const { values } = await extract("official_journal@1", [
       "الجريدة الرسميّة للجمهوريّة الجزائريّة / العدد 87 6 رجب عام 1448 هـ",
