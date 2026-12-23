@@ -24,6 +24,23 @@ export type InspectedDocument = {
 
 const MIN_TEXT_CHARS = 24;
 
+/**
+ * A text layer that is mostly replacement/private-use symbols or unreadable glyph garbage
+ * cannot be trusted just because it is long (common with broken embedded Arabic fonts).
+ */
+function pageTextNeedsOcr(text: string): boolean {
+  const compact = collapseWhitespace(text);
+  if (compact.length < MIN_TEXT_CHARS) return true;
+  if (/[\uFFFD\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(compact)) return true;
+  const dense = compact.replace(/\s+/g, "");
+  if (dense.length < 200) return false;
+  const letters = (dense.match(/\p{L}/gu) ?? []).length;
+  const digits = (dense.match(/\p{N}/gu) ?? []).length;
+  if ((letters + digits) / dense.length < 0.35) return true;
+  const readable = (dense.match(/[\p{L}\p{N}.,;:!?()\-/%+&@#_'"[\]{}«»–—…]/gu) ?? []).length;
+  return readable / dense.length < 0.7;
+}
+
 const STRUCTURED_MIMES = new Set([
   DOCX_MIME,
   XLSX_MIME,
@@ -97,7 +114,7 @@ export async function inspectDocument(bytes: Buffer, mime: string): Promise<Insp
   if (textResult.numPages > config.maxPdfPages) {
     throw new DocumentInspectionError(`PDF has ${textResult.numPages} pages; the limit is ${config.maxPdfPages}`);
   }
-  const ocrCandidatePages = textResult.pages.filter((page) => collapseWhitespace(page.text).length < MIN_TEXT_CHARS).length;
+  const ocrCandidatePages = textResult.pages.filter((page) => pageTextNeedsOcr(page.text)).length;
   if (ocrCandidatePages > config.maxOcrPages) {
     throw new DocumentInspectionError(`PDF has ${ocrCandidatePages} image-only pages requiring OCR; this deployment supports up to ${config.maxOcrPages} OCR pages per document. Split the file or raise DOC_INTEL_MAX_OCR_PAGES.`);
   }
@@ -126,7 +143,7 @@ export async function inspectDocument(bytes: Buffer, mime: string): Promise<Insp
     });
 
     const pdfText = p.text;
-    const usablePdfText = collapseWhitespace(pdfText).length >= MIN_TEXT_CHARS;
+    const usablePdfText = !pageTextNeedsOcr(pdfText);
     let page: PageText;
     if (usablePdfText) {
       page = { pageNo: p.pageNo, width: p.width, height: p.height, source: "pdf_text", text: pdfText, lines: p.lines };
