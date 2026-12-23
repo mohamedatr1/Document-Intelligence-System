@@ -116,6 +116,8 @@ export function isPlaceholderValue(value: string): boolean {
   if (/^\[[^\]]*\]$/s.test(text)) return true;
   if (/^\[[^\]]*\](?:\s*[,;/|-]?\s*\[[^\]]*\])*$/s.test(text)) return true;
   if (/^[_\-–—.…\s]+$/.test(text)) return true;
+  // Dotted/solid fill leaders such as "Raison sociale : ......" or "n°…………"
+  if (/(?:\.{3,}|…{2,}|_{2,})/.test(text)) return true;
   return false;
 }
 

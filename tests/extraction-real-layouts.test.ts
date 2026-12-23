@@ -39,7 +39,7 @@ function buildPage(rows: RowSpec[]): PageText {
   return { pageNo: 1, width: 612, height: 792, source: "pdf_text", text: pageText, lines };
 }
 
-async function extract(schemaKey: "invoice@1" | "purchase_order@1", rows: RowSpec[]) {
+async function extract(schemaKey: "invoice@1" | "purchase_order@1" | "contract@1", rows: RowSpec[]) {
   const schema = getSchema(schemaKey);
   if (!schema) throw new Error(`missing schema ${schemaKey}`);
   const proposal = await heuristicProvider.extract({
@@ -249,5 +249,27 @@ describe("real-document extraction hardening", () => {
     expect(values.get("total_amount")).toBe(5450);
     expect(values.get("payment_terms")).toBe("Net 30");
     expect(values.get("delivery_date")).toBe("20/02/2026");
+  });
+
+  it("extracts contract metadata and party details across multiple pages", async () => {
+    const { values } = await extract("contract@1", [
+      "CAHIER DES CHARGES",
+      "Ministère de l’Agriculture et du Développement Rural",
+      "MADR/DSV/SD.SSACSF/SEPTEMBRE 2023 Page 1",
+      [{ text: "Raison sociale : SARL VIANDES ALGER", x: 0.06, w: 0.5 }],
+      [{ text: "Adresse : 12 rue des Frères, Alger", x: 0.06, w: 0.5 }],
+      [{ text: "NIF : 123456789", x: 0.06, w: 0.5 }],
+      "Article 1 : Objet du cahier des charges",
+      "Le présent cahier des charges définie les conditions sanitaires et générales exigées à l’importation.",
+      "Article 2 : Conditions sanitaires d’importation",
+    ]);
+    expect(values.get("contract_title")).toBe("CAHIER DES CHARGES");
+    expect(values.get("issuing_authority")).toBe("Ministère de l’Agriculture et du Développement Rural");
+    expect(values.get("contract_reference")).toBe("MADR/DSV/SD.SSACSF/SEPTEMBRE 2023");
+    expect(String(values.get("contract_object"))).toContain("conditions sanitaires");
+    expect(String(values.get("contract_object"))).not.toContain("Page");
+    expect(values.get("party_a")).toBe("SARL VIANDES ALGER");
+    expect(values.get("party_a_address")).toBe("12 rue des Frères, Alger");
+    expect(values.get("party_a_tax_id")).toBe("123456789");
   });
 });

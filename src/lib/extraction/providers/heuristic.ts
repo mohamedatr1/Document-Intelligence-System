@@ -26,8 +26,18 @@ const LABELS = {
   buyer: ["buyer", "purchaser", "ordered\\s*by", "requested\\s*by", "requisitioner", "customer(?!\\s*(?:id|no\\.?|number|code|#))", "käufer", "acheteur", "comprador", AR("المشتري"), AR("الجهة المشترية")],
   order_date: ["order\\s*date", "po\\s*date", "purchase\\s*order\\s*date", "date\\s*of\\s*order", "bestelldatum", "date\\s*de\\s*commande", "date\\s*de\\s*la\\s*commande", "date\\s*du\\s*bon\\s*de\\s*commande", "date", "fecha\\s*del\\s*pedido", AR("تاريخ الطلب"), AR("تاريخ الطلبية"), AR("تاريخ الشراء"), AR("التاريخ")],
   contract_title: ["title", "contract\\s*title", "agreement\\s*title", "bezeichnung"],
-  party_a: ["party\\s*a", "between", "first\\s*party", "vertragspartei\\s*a"],
-  party_b: ["party\\s*b", "and", "second\\s*party", "vertragspartei\\s*b"],
+  party_a: ["party\\s*a", "first\\s*party", "between", "vertragspartei\\s*a", "partie\\s*a", "raison\\s*sociale", "nom\\s*ou\\s*raison\\s*sociale", "d[ée]nomination", "op[ée]rateur(?:\\s*[ée]conomique)?", "importateur", "soussign[ée]", "signataire", AR("الطرف الأول")],
+  party_b: ["party\\s*b", "second\\s*party", "partie\\s*b", "vertragspartei\\s*b", AR("الطرف الثاني")],
+  issuing_authority: ["issuing\\s*authority", "authority", "autorit[ée]", "minist[èe]re", "ministere", "ministry", "minist[èe]re\\s*de", "direction\\s*des"],
+  contract_reference: ["contract\\s*(?:no\\.?|number|reference|ref\\.?)", "contract\\s*ref\\.?", "n[°o]\\s*(?:du\\s*)?contrat", "dossier\\s*n[°o]", "reference\\s*(?:no\\.?|number)", "r[ée]f[ée]rence"],
+  contract_object: ["object", "objet", "subject", "purpose", "objeto"],
+  party_a_address: ["adresse\\s*(?:du\\s*si[èe]ge|social)?", "si[èe]ge\\s*social", "address?", AR("العنوان")],
+  party_a_representative: ["repr[ée]sent[ée]\\s*par(?:\\s*monsieur|\\s*madame)?\\s*[:：]?", "repr[ée]sentant", "nom\\s*et\\s*pr[ée]noms?\\s*[:：]?", "g[ée]rant\\s*[:：]?"],
+  party_a_capacity: ["en\\s*sa\\s*qualit[ée]\\s*de\\s*[:：]?", "qualit[ée]\\s*[:：]?", "capacity\\s*[:：]?"],
+  party_a_registration: ["registre\\s*de\\s*commerce", "num[ée]ro\\s*registre\\s*de\\s*commerce", "rc\\s*n[°o]", "siret", "siren", "registration\\s*(?:no\\.?|number|id)"],
+  party_a_tax_id: ["\\bnif\\b", "num[ée]ro\\s*fiscal", "identifiant\\s*fiscal", "tax\\s*id(?:\\s*no\\.?)?", "vat\\s*(?:id|number)"],
+  party_a_phone: ["t[ée]l[ée]phone", "\\bt[ée]l\\b", "\\bphone\\b", "\\bmobile\\b"],
+  party_a_email: ["e-?mail", "courriel"],
   effective_date: ["effective\\s*date", "commencement\\s*date", "start\\s*date", "beginn", "date\\s*d'effet", "fecha\\s*de\\s*entrada\\s*en\\s*vigor"],
   expiry_date: ["expiry\\s*date", "expiration\\s*date", "end\\s*date", "termination\\s*date", "ende", "laufzeit", "date\\s*d'expiration", "fecha\\s*de\\s*vencimiento"],
   governing_law: ["governing\\s*law", "jurisdiction", "applicable\\s*law", "anwendbares\\s*recht", "droit\\s*applicable", "ley\\s*aplicable"],
@@ -470,6 +480,80 @@ function requiredPathsPresent() {
   return new Set<string>();
 }
 
+function issuingAuthorityProposal(pages: PageText[]): FieldProposal | null {
+  const patterns = [
+    /minist[èe]re\s+(?:de\s+l['’][^,.;\n]{3,120}|du\s+[^,.;\n]{3,120}|des\s+[^,.;\n]{3,120}|de\s+la\s+[^,.;\n]{3,120})/i,
+    /ministry\s+of\s+[^,.;\n]{3,120}/i,
+    /direction\s+(?:des|de\s+la|du)\s+[^,.;\n]{3,120}/i,
+    /agence\s+[^,.;\n]{3,120}/i,
+  ];
+  for (const pattern of patterns) {
+    for (const page of pages) {
+      for (const line of page.lines) {
+        const m = pattern.exec(line.text);
+        if (!m) continue;
+        const value = m[0].replace(/\s+/g, " ").trim();
+        if (value.length < 6 || isPlaceholderValue(value)) continue;
+        return {
+          path: "issuing_authority",
+          value,
+          evidence: evidenceFor({ line, page, valueText: value }, value),
+          confidence: 0.84,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function contractReferenceProposal(pages: PageText[]): FieldProposal | null {
+  for (const page of pages) {
+    for (const line of page.lines) {
+      const m = /^([A-Z0-9][A-Z0-9/._\- ]{3,}?)\s+page\s+\d/i.exec(line.text.trim());
+      if (!m) continue;
+      const value = m[1].replace(/\s+/g, " ").trim();
+      if (value.length < 4 || !/[A-Z]/i.test(value)) continue;
+      return {
+        path: "contract_reference",
+        value,
+        evidence: evidenceFor({ line, page, valueText: value }, value),
+        confidence: 0.82,
+      };
+    }
+  }
+  return null;
+}
+
+function contractObjectProposal(pages: PageText[]): FieldProposal | null {
+  for (const page of pages) {
+    for (let i = 0; i < page.lines.length; i++) {
+      const text = page.lines[i].text.trim();
+      if (!/^(?:article\s*(?:1|premier|i)\s*[:.\-–]?\s*)?(?:objet|object|subject|purpose|objeto)\b/i.test(text)) continue;
+      const picked: TextLine[] = [];
+      for (let j = i + 1; j < page.lines.length && picked.length < 6; j++) {
+        const next = page.lines[j];
+        const t = next.text.trim();
+        if (!t) continue;
+        if (next.bbox.y > 0.9 || /page\s+\d+\s*$/i.test(t)) break;
+        if (/^(?:article\s+\d|annexe|fait\s+[àa]|signature|lu\s+et\s+approuv|vu\s*:)/i.test(t)) break;
+        if (looksLikeInstructionOrLabel(t) && picked.length === 0 && /_[_]{2,}|\.{4,}/.test(t)) break;
+        picked.push(next);
+      }
+      if (!picked.length) continue;
+      const value = picked.map((line) => line.text.trim()).join(" ").replace(/\s+/g, " ").slice(0, 360);
+      if (value.length < 8) continue;
+      const snippet = picked.map((line) => line.text.trim()).join("\n").slice(0, 400);
+      return {
+        path: "contract_object",
+        value,
+        evidence: { snippet, pageNo: page.pageNo, focusText: value, method: "rule" },
+        confidence: 0.82,
+      };
+    }
+  }
+  return null;
+}
+
 /**
  * Deterministic rule extractor. This is a real, fully offline extractor: it reads the
  * positional text layer, applies multilingual label lexicons, infers table columns from
@@ -579,8 +663,18 @@ export const heuristicProvider: ExtractionProvider = {
         const first = firstMeaningfulLine(pages);
         return first && /agreement|contract|vertrag|contrat|cahier\s+des\s+charges|convention|عقد|اتفاقية/i.test(first.valueText) ? first : null;
       }));
-      push(textProposal("party_a", pages, LABELS.party_a, 0.72));
-      push(textProposal("party_b", pages, LABELS.party_b, 0.6));
+      push(textProposal("party_a", pages, LABELS.party_a, 0.76, undefined, { rejectValue: rejectPartyValue }));
+      push(textProposal("party_b", pages, LABELS.party_b, 0.62, undefined, { rejectValue: rejectPartyValue }));
+      push(issuingAuthorityProposal(pages) ?? textProposal("issuing_authority", pages, LABELS.issuing_authority, 0.84));
+      push(contractReferenceProposal(pages) ?? textProposal("contract_reference", pages, LABELS.contract_reference, 0.82, undefined, { rejectValue: rejectIdentifierValue }));
+      push(contractObjectProposal(pages) ?? textProposal("contract_object", pages, LABELS.contract_object, 0.82));
+      push(textProposal("party_a_address", pages, LABELS.party_a_address, 0.75));
+      push(textProposal("party_a_representative", pages, LABELS.party_a_representative, 0.78));
+      push(textProposal("party_a_capacity", pages, LABELS.party_a_capacity, 0.74));
+      push(textProposal("party_a_registration", pages, LABELS.party_a_registration, 0.8, undefined, { rejectValue: rejectIdentifierValue }));
+      push(textProposal("party_a_tax_id", pages, LABELS.party_a_tax_id, 0.8, undefined, { rejectValue: rejectIdentifierValue }));
+      push(textProposal("party_a_phone", pages, LABELS.party_a_phone, 0.76));
+      push(textProposal("party_a_email", pages, LABELS.party_a_email, 0.76));
       push(dateProposal("effective_date", pages, LABELS.effective_date, 0.8, false));
       push(dateProposal("expiry_date", pages, LABELS.expiry_date, 0.8, false));
       push(textProposal("governing_law", pages, LABELS.governing_law, 0.8));
