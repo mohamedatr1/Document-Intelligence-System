@@ -64,7 +64,10 @@ export function evaluateRules(input: ValidationInput): ValidationIssue[] {
   const { schema, fields, pages } = input;
 
   // --- Structural / evidence integrity -------------------------------------------------
-  if (!schema) {
+  // CSV/TSV and spreadsheets without a matching schema are intentionally parsed as
+  // tabular data: that is a supported outcome, not a missing extraction schema.
+  const intentionalTabular = !schema && !input.classificationAbstained && input.document.category === "tabular";
+  if (!schema && !intentionalTabular) {
     issues.push({
       ruleCode: "DOC-CLASS-001",
       severity: "warning",
@@ -302,6 +305,8 @@ export function passedChecks(input: ValidationInput): ValidationIssue[] {
       (path) => !fields.some((f) => f.path === path && f.normalizedValue !== null && f.normalizedValue !== undefined),
     );
     if (!missing.length) ok("DOC-REQ-001", `All ${required.length} required document fields were extracted`);
+  } else if (input.document.category === "tabular" && !input.classificationAbstained) {
+    ok("DOC-CLASS-001", "Tabular source parsed directly as rows and columns; no extraction schema is required");
   }
 
   const autoFields = fields.filter((f) => f.method !== "human");

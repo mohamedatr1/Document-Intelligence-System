@@ -4,13 +4,13 @@ import { companyNameFromTop, findLabeledValue, findValueNearLabel, firstMeaningf
 import { parseAmount, parseDateValue } from "../normalize";
 
 const LABELS = {
-  invoice_number: ["invoice\\s*(?:no\\.?|number|nr\\.?|#)", "invoice\\s*#", "rechnungs?\\s*(?:nummer|nr\\.?|no\\.?)", "facture\\s*n[°o]?", "factura\\s*n[°o]?", "beleg\\s*nr\\.?", "reference\\s*(?:no\\.?|number)"],
-  supplier: ["supplier", "vendor", "seller", "from", "issued by", "aussteller", "lieferant", "fournisseur", "proveedor", "rechnungssteller"],
-  customer: ["bill\\s*to", "billed\\s*to", "customer", "client", "invoice\\s*to", "sold\\s*to", "rechnungsempfänger", "rechnungsempfaenger", "destinataire", "cliente", "kunde"],
+  invoice_number: ["invoice\\s*(?:no\\.?|number|nr\\.?|#)", "invoice\\s*#", "rechnungs?\\s*(?:nummer|nr\\.?|no\\.?)", "facture\\s*(?:n[°o]?|num[eé]ro|number)", "factura\\s*(?:n[°o]?|n[uú]mero)", "beleg\\s*nr\\.?", "reference\\s*(?:no\\.?|number)"],
+  supplier: ["supplier", "vendor", "seller", "from", "issued by", "aussteller", "lieferant", "fournisseur", "proveedor", "rechnungssteller", "facturer\\s*[àa]", "vendeur", "émetteur", "emetteur"],
+  customer: ["bill\\s*to", "billed\\s*to", "customer", "client", "invoice\\s*to", "sold\\s*to", "rechnungsempfänger", "rechnungsempfaenger", "destinataire", "cliente", "kunde", "envoyer\\s*[àa]", "livrer\\s*[àa]", "exp[ée]dier\\s*[àa]"],
   issue_date: ["invoice\\s*date", "issue\\s*date", "date\\s*of\\s*issue", "date", "datum", "rechnungsdatum", "date\\s*de\\s*facture", "fecha\\s*de\\s*emisión", "fecha"],
-  due_date: ["payment\\s*due", "due\\s*date", "due", "fällig(?:keitsdatum)?", "faellig(?:keitsdatum)?", "échéance", "echeance", "fecha\\s*de\\s*vencimiento", "vencimiento"],
-  subtotal: ["sub\\s*total", "subtotal", "net\\s*(?:amount|total)", "nettobetrag", "netto", "zwischensumme", "sous-total", "base\\s*imponible"],
-  tax: ["sales\\s*tax", "tax\\s*amount", "vat\\s*(?:amount)?", "tax", "mwst\\.?", "ust\\.?", "tva", "iva", "gst"],
+  due_date: ["payment\\s*due", "due\\s*date", "due", "fällig(?:keitsdatum)?", "faellig(?:keitsdatum)?", "échéance", "echeance", "date\\s*d'échéance", "fecha\\s*de\\s*vencimiento", "vencimiento"],
+  subtotal: ["sub\\s*total", "subtotal", "net\\s*(?:amount|total)", "nettobetrag", "netto", "zwischensumme", "sous-total", "base\\s*imponible", "total\\s*h\\.?t\\.?", "montant\\s*h\\.?t\\.?", "total\\s*hors\\s*taxe"],
+  tax: ["sales\\s*tax", "tax\\s*amount", "vat\\s*(?:amount)?", "tax", "mwst\\.?", "ust\\.?", "tva", "iva", "gst", "montant\\s*tva"],
   total: ["grand\\s*total", "total\\s*(?:amount|due|incl\\.?\\s*vat|ttc)?", "amount\\s*due", "balance\\s*due", "gesamtbetrag", "summe", "total\\s*ttc", "montant\\s*total", "importe\\s*total", "total\\s*a\\s*payer"],
   payment_terms: ["payment\\s*terms", "terms\\s*of\\s*payment", "zahlungsbedingungen", "conditions\\s*de\\s*paiement", "condiciones\\s*de\\s*pago", "payment\\s*due\\s*within"],
   receipt_number: ["receipt\\s*(?:no\\.?|number|#)", "transaction\\s*(?:no\\.?|id|#)", "beleg\\s*nr\\.?", "bon\\s*n[°o]?"],
@@ -161,15 +161,16 @@ const center = (c: { bbox: { x: number; w: number } }) => c.bbox.x + c.bbox.w / 
 function anchorColumns(header: TextLine): ColumnAnchors | null {
   const cols = lineColumns(header);
   const joined = header.text.toLowerCase();
-  if (!/description|item|article|product|leistung|libellé|descripción/.test(joined)) return null;
+  const descPattern = /description|item|article|product|leistung|libellé|d[ée]signation|designation|prestation|descripción/;
+  if (!descPattern.test(joined)) return null;
   let desc: number | null = null;
   let qty: number | null = null;
   let unit: number | null = null;
   let amount: number | null = null;
   for (const col of cols) {
     const t = col.text.toLowerCase();
-    if (desc === null && /description|item|article|product|leistung|libellé|descripción/.test(t)) desc = center(col);
-    else if (qty === null && /qty|quantity|menge|quantité|cantidad/.test(t)) qty = center(col);
+    if (desc === null && descPattern.test(t)) desc = center(col);
+    else if (qty === null && /qty|quantity|menge|quantit[ée]?|cantidad|\bqte\b|\bqt[ée]\b/.test(t)) qty = center(col);
     else if (unit === null && /unit|price|prix|preis|precio/.test(t)) unit = center(col);
     else if (amount === null && /amount|total|betrag|montant|importe/.test(t)) amount = center(col);
   }
@@ -272,7 +273,10 @@ function parseLineItems(pages: PageText[]): FieldProposal[] {
 
 function detectCurrency(pages: PageText[]): FieldProposal | null {
   const counts = new Map<string, { count: number; line: TextLine; page: PageText; raw: string }>();
-  const codes = ["EUR", "USD", "GBP", "CHF", "CAD", "AUD", "JPY", "SEK", "NOK", "DKK", "PLN", "INR", "CNY"];
+  const codes = [
+    "EUR", "USD", "GBP", "CHF", "CAD", "AUD", "JPY", "SEK", "NOK", "DKK", "PLN", "INR", "CNY",
+    "DZD", "MAD", "TND", "EGP", "SAR", "AED", "QAR", "KWD", "BHD", "OMR", "JOD", "LBP", "LYD", "IQD",
+  ];
   const symbols: Record<string, string> = { "€": "EUR", "$": "USD", "£": "GBP", "¥": "JPY", "₹": "INR" };
   for (const page of pages) {
     for (const line of page.lines) {

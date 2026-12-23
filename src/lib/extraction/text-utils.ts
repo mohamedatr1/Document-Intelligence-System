@@ -69,7 +69,7 @@ function cleanValue(v: string): string {
   return v.replace(/^[:\-–\s]+/, "").trim();
 }
 
-const LABEL_WORDS = /^(supplier|vendor|seller|buyer|purchaser|customer|client|bill\s*to|billed\s*to|invoice\s*(?:no|number|date)|due\s*date|payment\s*due|payment\s*terms|date|datum|total|subtotal|sub\s*total|tax|vat|mwst|currency|description|qty|quantity|unit\s*price|amount|po\s*(?:no|number)|order\s*date|delivery\s*date|terms|reference|page|merchant|receipt\s*(?:no|number)|payment\s*method|buyer|party\s*[ab]|effective\s*date|expiry\s*date|governing\s*law|contract\s*value|applicant|organization|organisation|registration\s*(?:id|date)|form\s*(?:no|number))\s*[:#]?\s*$/i;
+const LABEL_WORDS = /^(supplier|vendor|seller|buyer|purchaser|customer|client|bill\s*to|billed\s*to|invoice\s*(?:no|number|date)|facture\s*(?:n[°o]?|num[eé]ro|number)|due\s*date|payment\s*due|payment\s*terms|date|datum|total|subtotal|sub\s*total|total\s*h\.?t\.?|montant\s*h\.?t\.?|total\s*t\.?t\.?c\.?|tax|vat|tva|mwst|currency|description|d[ée]signation|designation|qty|qte|quantity|quantit[ée]|unit\s*price|prix\s*unit(?:aire)?|amount|montant|po\s*(?:no|number)|order\s*date|delivery\s*date|terms|reference|page|merchant|receipt\s*(?:no|number)|payment\s*method|buyer|party\s*[ab]|effective\s*date|expiry\s*date|governing\s*law|contract\s*value|applicant|organization|organisation|registration\s*(?:id|date)|form\s*(?:no|number)|facturer\s*[àa]|envoyer\s*[àa])\s*[:#]?\s*$/i;
 
 export function looksLikeFieldLabel(text: string): boolean {
   return LABEL_WORDS.test(text.trim());
@@ -108,7 +108,11 @@ export function findLabeledValue(
           const labelCenter = cols[ci].bbox.x + cols[ci].bbox.w / 2;
           let nextCol: TextColumn | null = null;
           for (let k = ci + 1; k < cols.length; k++) {
-            if (!looksLikeFieldLabel(cols[k].text)) { nextCol = cols[k]; break; }
+            // Another field label on the same row owns the values to its right; this label's
+            // value lives on the next line in its own column (common in stacked form headers).
+            if (looksLikeFieldLabel(cols[k].text)) break;
+            nextCol = cols[k];
+            break;
           }
           if (nextCol) {
             value = nextCol.text;
@@ -151,7 +155,8 @@ export function findValueNearLabel(
         const inline = cleanValue(m[1] ?? "");
         if (inline) candidates.push({ text: inline, line });
         for (let k = ci + 1; k < cols.length; k++) {
-          if (!looksLikeFieldLabel(cols[k].text)) candidates.push({ text: cols[k].text, line });
+          if (looksLikeFieldLabel(cols[k].text)) break;
+          candidates.push({ text: cols[k].text, line });
         }
         const next = page.lines[li + 1];
         if (opts.allowNextLine !== false && next) {

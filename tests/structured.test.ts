@@ -8,8 +8,10 @@ import { DOCX_MIME, XLSX_MIME } from "@/lib/documents/office";
 import { buildApprovedFieldsCsv, csvEscape } from "@/lib/export/csv";
 import { all, one } from "@/lib/db/client";
 import { ingestBytes, setup, userFor, type TestOrg } from "./helpers";
-import { approvalReadiness, approveDocument } from "@/lib/documents/review-service";
+import { approvalReadiness, approveDocument, applyFieldDecision } from "@/lib/documents/review-service";
 import { parseCategoryOverride } from "@/lib/documents/categories";
+import { safeJsonParse } from "@/lib/util";
+import type { TablePreview } from "@/lib/documents/table";
 
 let org: TestOrg;
 beforeAll(async () => {
@@ -30,7 +32,84 @@ async function makeDocx(): Promise<Buffer> {
 <w:tr><w:tc><w:p><w:r><w:t>Consulting</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>12 500,00 DA</w:t></w:r></w:p></w:tc></w:tr>
 </w:tbl>
 <w:p><w:r><w:t>Total due: 12 500,00 DA</w:t></w:r></w:p>
+<w:p><w:r><w:t>Ref ${Date.now().toString(36)}</w:t></w:r></w:p>
 </w:body></w:document>`,
+  );
+  return zip.generateAsync({ type: "nodebuffer" });
+}
+
+function escapeXml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+async function makeStyledInvoiceXlsx(invoiceNumber: string): Promise<Buffer> {
+  const zip = new JSZip();
+  const strings = [
+    "FACTURER à", "FACTURE", "YOUSSEF BAHLA", "DATE", "ENVOYER à", "FACTURE N", "JHON DOE", "ECHEANCE",
+    "QTE", "DESIGNATION", "PRIX UNIT HT", "MONTANT HT", "Article", "TOTAL HT", "TVA", "TOTAL TTC",
+  ];
+  zip.file(
+    "xl/workbook.xml",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Facture" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+  );
+  zip.file(
+    "xl/sharedStrings.xml",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${strings.length}" uniqueCount="${strings.length}">${strings.map((s) => `<si><t>${escapeXml(s)}</t></si>`).join("")}</sst>`,
+  );
+  zip.file(
+    "xl/styles.xml",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00\\ [$DZD]"/></numFmts>
+<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>
+<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
+<borders count="1"><border/></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellStyleXfs>
+<cellXfs count="5">
+<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0"/>
+<xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<xf numFmtId="9" fontId="0" fillId="0" borderId="0" xfId="0"/>
+</cellXfs>
+</styleSheet>`,
+  );
+  zip.file(
+    "xl/worksheets/sheet1.xml",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+<row r="1"><c r="D1" s="1" t="s"><v>0</v></c></row>
+<row r="2"><c r="B2" s="1" t="s"><v>1</v></c><c r="D2" s="1" t="s"><v>2</v></c></row>
+<row r="4"><c r="D4" s="1" t="s"><v>3</v></c><c r="F4" s="2"><v>43351</v></c></row>
+<row r="5"><c r="B5" s="1" t="s"><v>4</v></c><c r="D5" s="1" t="s"><v>5</v></c><c r="F5" t="inlineStr"><is><t>${escapeXml(invoiceNumber)}</t></is></c></row>
+<row r="6"><c r="B6" s="1" t="s"><v>6</v></c><c r="D6" s="1" t="s"><v>7</v></c><c r="F6" s="2"><v>43368</v></c></row>
+<row r="7"><c r="B7" s="1" t="s"><v>8</v></c><c r="C7" s="1" t="s"><v>9</v></c><c r="D7" s="1" t="s"><v>10</v></c><c r="F7" s="1" t="s"><v>11</v></c></row>
+<row r="8"><c r="B8" s="0"><v>6</v></c><c r="C8" s="0" t="s"><v>12</v></c><c r="D8" s="3"><v>500</v></c><c r="F8" s="3"><f>B8*D8</f><v>3000</v></c></row>
+<row r="9"><c r="B9" s="0"><v>7</v></c><c r="C9" s="0" t="s"><v>12</v></c><c r="D9" s="3"><v>320</v></c><c r="F9" s="3"><v>2240</v></c></row>
+<row r="10"><c r="D10" s="1" t="s"><v>13</v></c><c r="F10" s="3"><v>5240</v></c></row>
+<row r="11"><c r="D11" s="1" t="s"><v>14</v></c><c r="E11" s="4"><v>0.14000000000000001</v></c><c r="F11" s="3"><v>733.6000000000001</v></c></row>
+<row r="12"><c r="D12" s="1" t="s"><v>15</v></c><c r="F12" s="3"><v>5973.600000001</v></c></row>
+</sheetData></worksheet>`,
+  );
+  return zip.generateAsync({ type: "nodebuffer" });
+}
+
+async function makeInventoryXlsx(sku: string): Promise<Buffer> {
+  const zip = new JSZip();
+  zip.file(
+    "xl/workbook.xml",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheets><sheet name="Stock" sheetId="1"/></sheets></workbook>`,
+  );
+  zip.file(
+    "xl/worksheets/sheet1.xml",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+<row r="1"><c r="A1" t="inlineStr"><is><t>SKU</t></is></c><c r="B1" t="inlineStr"><is><t>Quantity</t></is></c><c r="C1" t="inlineStr"><is><t>Price</t></is></c></row>
+<row r="2"><c r="A2" t="inlineStr"><is><t>${escapeXml(sku)}</t></is></c><c r="B2"><v>4</v></c><c r="C2"><v>12.5</v></c></row>
+</sheetData></worksheet>`,
   );
   return zip.generateAsync({ type: "nodebuffer" });
 }
@@ -174,7 +253,8 @@ describe("DOCX, XLSX and CSV support", () => {
   });
 
   it("runs CSV end-to-end as tabular data without OCR or invoice extraction", async () => {
-    const csv = Buffer.from("Date;Description;Amount\n2026-02-01;Prestation;1.234,56\n", "utf8");
+    const marker = Date.now().toString(36);
+    const csv = Buffer.from(`Date;Description;Amount\n2026-02-01;Prestation;1.234,56\n2026-02-02;Ref-${marker};99,90\n`, "utf8");
     const result = await ingestBytes(org, csv, "donnees.csv", "text/csv");
     const doc = await one<{ category: string | null; status: string }>("SELECT category, status FROM documents WHERE id = ?", result.documentId);
     expect(doc?.category).toBe("tabular");
@@ -186,12 +266,29 @@ describe("DOCX, XLSX and CSV support", () => {
     expect(pages[0].text_source).toBe("tabular");
     expect(pages[0].image_blob_id).toBeNull();
     expect(pages[0].text).toContain("Prestation | 1.234,56");
+    const pageRow = await one<{ table_json: string | null }>("SELECT table_json FROM pages WHERE document_version_id = ?", result.versionId);
+    const table = safeJsonParse<TablePreview | null>(pageRow?.table_json ?? null, null);
+    expect(table?.format).toBe("csv");
+    expect(table?.columnKind).toBe("header");
+    expect(table?.columns).toEqual(["Date", "Description", "Amount"]);
+    expect(table?.rows[0].cells.map((cell) => cell?.text)).toEqual(["2026-02-01", "Prestation", "1.234,56"]);
     const fields = await all<{ id: string }>("SELECT id FROM extracted_fields WHERE pipeline_run_id = ?", result.pipelineRunId);
     expect(fields).toHaveLength(0);
+    const failedValidations = await all<{ rule_code: string }>(
+      "SELECT rule_code FROM validation_results WHERE pipeline_run_id = ? AND passed = 0",
+      result.pipelineRunId,
+    );
+    expect(failedValidations.map((v) => v.rule_code)).not.toContain("DOC-CLASS-001");
+    const passedClass = await one<{ message: string }>(
+      "SELECT message FROM validation_results WHERE pipeline_run_id = ? AND rule_code = 'DOC-CLASS-001' AND passed = 1",
+      result.pipelineRunId,
+    );
+    expect(passedClass?.message).toMatch(/Tabular source parsed directly/);
     const reviewer = await userFor("reviewer@northwind.test");
     const readiness = await approvalReadiness(org.orgId, result.documentId);
     expect(readiness.requiredTotal).toBe(0);
     expect(readiness.ready).toBe(true);
+    expect(readiness.warnings).toEqual([]);
     const approval = await approveDocument({
       orgId: org.orgId,
       user: reviewer,
@@ -203,11 +300,101 @@ describe("DOCX, XLSX and CSV support", () => {
     expect(approvedDoc?.status).toBe("approved");
   }, 300_000);
 
+  it("auto-classifies a styled XLSX invoice, extracts fields, previews formatted dates/amounts and approves it", async () => {
+    const invoiceNumber = `FA-2026-${Date.now().toString(36).toUpperCase()}`;
+    const xlsx = await makeStyledInvoiceXlsx(invoiceNumber);
+    const inspected = await inspectDocument(xlsx, XLSX_MIME);
+    expect(inspected.pages).toHaveLength(1);
+    const table = inspected.pages[0].table;
+    expect(table?.format).toBe("xlsx");
+    expect(table?.columnKind).toBe("spreadsheet");
+    expect(table?.columns).toEqual(["B", "C", "D", "E", "F"]);
+    expect(table?.rows.find((row) => row.rowNo === 4)?.cells[4]).toMatchObject({ text: "2018-09-08", kind: "date" });
+    expect(table?.rows.find((row) => row.rowNo === 11)?.cells[3]).toMatchObject({ text: "14%", kind: "percent" });
+    expect(table?.rows.find((row) => row.rowNo === 8)?.cells[4]).toMatchObject({ text: "3,000.00 DZD", kind: "currency" });
+    expect(table?.rows.find((row) => row.rowNo === 12)?.cells[4]?.text).toBe("5,973.60 DZD");
+    expect(inspected.pages[0].text).not.toContain("43351");
+    expect(inspected.pages[0].text).not.toContain("0.140000");
+    expect(inspected.pages[0].text).toContain(`FACTURE N | ${invoiceNumber}`);
+
+    const result = await ingestBytes(org, xlsx, "modele-facture-algerie.xlsx", XLSX_MIME);
+    const doc = await one<{ category: string | null; status: string }>("SELECT category, status FROM documents WHERE id = ?", result.documentId);
+    expect(doc?.category).toBe("invoice");
+    expect(doc?.status).toBe("needs_review");
+    const run = await one<{ schema_key: string | null }>("SELECT schema_key FROM pipeline_runs WHERE id = ?", result.pipelineRunId);
+    expect(run?.schema_key).toBe("invoice@1");
+    const storedPage = await one<{ table_json: string | null }>("SELECT table_json FROM pages WHERE document_version_id = ?", result.versionId);
+    const storedTable = safeJsonParse<TablePreview | null>(storedPage?.table_json ?? null, null);
+    expect(storedTable?.format).toBe("xlsx");
+    expect(storedTable?.rows.find((row) => row.rowNo === 5)?.cells[4]?.text).toBe(invoiceNumber);
+
+    const fields = await all<{ id: string; field_path: string; normalized_json: string | null; evidence_status: string; is_required: number }>(
+      "SELECT id, field_path, normalized_json, evidence_status, is_required FROM extracted_fields WHERE pipeline_run_id = ?",
+      result.pipelineRunId,
+    );
+    const valueOf = (path: string) => safeJsonParse<unknown>(fields.find((f) => f.field_path === path)?.normalized_json ?? "null", null);
+    expect(valueOf("invoice_number")).toBe(invoiceNumber);
+    expect(valueOf("supplier_name")).toBe("YOUSSEF BAHLA");
+    expect(valueOf("customer_name")).toBe("JHON DOE");
+    expect(valueOf("issue_date")).toBe("2018-09-08");
+    expect(valueOf("due_date")).toBe("2018-09-25");
+    expect(valueOf("currency")).toBe("DZD");
+    expect(valueOf("subtotal")).toBe(5240);
+    expect(valueOf("tax_amount")).toBeCloseTo(733.6);
+    expect(valueOf("total_amount")).toBeCloseTo(5973.6);
+    expect(fields.filter((f) => f.field_path.endsWith(".description"))).toHaveLength(2);
+    expect(fields.every((f) => f.evidence_status === "supported")).toBe(true);
+    const failedIssues = await all<{ rule_code: string; message: string }>(
+      "SELECT rule_code, message FROM validation_results WHERE pipeline_run_id = ? AND passed = 0",
+      result.pipelineRunId,
+    );
+    expect(failedIssues).toEqual([]);
+
+    const reviewer = await userFor("reviewer@northwind.test");
+    for (const field of fields.filter((f) => f.is_required)) {
+      await applyFieldDecision({ orgId: org.orgId, user: reviewer, fieldId: field.id, action: "approve" });
+    }
+    const approval = await approveDocument({
+      orgId: org.orgId,
+      user: reviewer,
+      docId: result.documentId,
+      note: "Reviewed styled XLSX invoice",
+    });
+    expect(approval.snapshotHash).toMatch(/^[a-f0-9]{64}$/);
+    const approvedDoc = await one<{ status: string }>("SELECT status FROM documents WHERE id = ?", result.documentId);
+    expect(approvedDoc?.status).toBe("approved");
+  }, 300_000);
+
+  it("falls back to tabular for unrecognised spreadsheets without a classification warning", async () => {
+    const sku = `A-${Date.now().toString(36)}`;
+    const xlsx = await makeInventoryXlsx(sku);
+    const result = await ingestBytes(org, xlsx, "stock.xlsx", XLSX_MIME);
+    const doc = await one<{ category: string | null; status: string }>("SELECT category, status FROM documents WHERE id = ?", result.documentId);
+    expect(doc?.category).toBe("tabular");
+    expect(doc?.status).toBe("needs_review");
+    const run = await one<{ schema_key: string | null; classification_json: string | null }>(
+      "SELECT schema_key, classification_json FROM pipeline_runs WHERE id = ?",
+      result.pipelineRunId,
+    );
+    expect(run?.schema_key).toBeNull();
+    expect(safeJsonParse<{ abstained?: boolean }>(run?.classification_json ?? "{}", {})?.abstained).toBe(false);
+    const failedValidations = await all<{ rule_code: string }>(
+      "SELECT rule_code FROM validation_results WHERE pipeline_run_id = ? AND passed = 0",
+      result.pipelineRunId,
+    );
+    expect(failedValidations).toEqual([]);
+    const pageRow = await one<{ table_json: string | null }>("SELECT table_json FROM pages WHERE document_version_id = ?", result.versionId);
+    const table = safeJsonParse<TablePreview | null>(pageRow?.table_json ?? null, null);
+    expect(table?.format).toBe("xlsx");
+    expect(table?.columns).toEqual(["A", "B", "C"]);
+    expect(table?.rows[1]?.cells.map((cell) => cell?.text)).toEqual([sku, "4", "12.5"]);
+  }, 300_000);
+
   it("applies a category override at upload time (plain text as generic)", async () => {
     expect(parseCategoryOverride("generic")).toBe("generic");
     expect(parseCategoryOverride("")).toBeNull();
     expect(() => parseCategoryOverride("not-a-category")).toThrow(/Unsupported category/i);
-    const txt = Buffer.from("Algeria OCR sample pack — downloaded 22 December 2026\nOfficial public documents list\n", "utf8");
+    const txt = Buffer.from(`Algeria OCR sample pack — downloaded 22 December 2026\nOfficial public documents list\nRun ${Date.now().toString(36)}\n`, "utf8");
     const result = await ingestBytes(org, txt, "sources.txt", "text/plain", { requestedCategory: "generic" });
     const doc = await one<{ category: string | null; status: string }>("SELECT category, status FROM documents WHERE id = ?", result.documentId);
     expect(doc?.category).toBe("generic");

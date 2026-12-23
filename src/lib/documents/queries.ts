@@ -50,6 +50,7 @@ export type PageRowView = {
   char_count: number;
   ocr_confidence: number | null;
   image_blob_id: string | null;
+  table_json: string | null;
 };
 
 export type FieldRow = {
@@ -180,7 +181,7 @@ export async function listVersions(orgId: string, docId: string): Promise<Versio
 
 export async function listPages(versionId: string): Promise<PageRowView[]> {
   return all<PageRowView>(
-    "SELECT id, page_no, width, height, text_source, text, char_count, ocr_confidence, image_blob_id FROM pages WHERE document_version_id = ? ORDER BY page_no",
+    "SELECT id, page_no, width, height, text_source, text, char_count, ocr_confidence, image_blob_id, table_json FROM pages WHERE document_version_id = ? ORDER BY page_no",
     versionId,
   );
 }

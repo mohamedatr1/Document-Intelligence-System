@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { StatusBadge } from "@/components/status-badge";
+import { TablePreviewPanel } from "@/components/table-preview";
 import { ProgressBar, formatPercent } from "@/components/ui";
+import type { TablePreview } from "@/lib/documents/table";
 
 export type WorkspaceField = {
   id: string;
@@ -27,7 +29,16 @@ export type WorkspaceField = {
   correctedBy: string | null;
 };
 
-export type WorkspacePage = { pageNo: number; width: number; height: number; textSource: string; ocrConfidence: number | null; text: string; hasImage: boolean };
+export type WorkspacePage = {
+  pageNo: number;
+  width: number;
+  height: number;
+  textSource: string;
+  ocrConfidence: number | null;
+  text: string;
+  hasImage: boolean;
+  table?: TablePreview | null;
+};
 
 type Props = {
   docId: string;
@@ -128,12 +139,18 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
             <button type="button" className="btn btn-sm" onClick={() => setPageNo((p) => Math.min(pageCount, p + 1))} disabled={pageNo >= pageCount} aria-label="Next page">→</button>
           </div>
           <div className="flex items-center gap-1">
-            <button type="button" className="btn btn-sm" onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100))} aria-label="Zoom out">−</button>
-            <span className="w-12 text-center text-[0.74rem] tabular">{Math.round(zoom * 100)}%</span>
-            <button type="button" className="btn btn-sm" onClick={() => setZoom((z) => Math.min(3, Math.round((z + 0.25) * 100) / 100))} aria-label="Zoom in">+</button>
-            <button type="button" className={`btn btn-sm ${showAllEvidence ? "btn-primary" : ""}`} onClick={() => setShowAllEvidence((v) => !v)} aria-pressed={showAllEvidence}>
-              All evidence
-            </button>
+            {page?.hasImage ? (
+              <>
+                <button type="button" className="btn btn-sm" onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100))} aria-label="Zoom out">−</button>
+                <span className="w-12 text-center text-[0.74rem] tabular">{Math.round(zoom * 100)}%</span>
+                <button type="button" className="btn btn-sm" onClick={() => setZoom((z) => Math.min(3, Math.round((z + 0.25) * 100) / 100))} aria-label="Zoom in">+</button>
+                <button type="button" className={`btn btn-sm ${showAllEvidence ? "btn-primary" : ""}`} onClick={() => setShowAllEvidence((v) => !v)} aria-pressed={showAllEvidence}>
+                  All evidence
+                </button>
+              </>
+            ) : (
+              <span className="chip chip-neutral">{page?.table ? "Table view" : "Text view"}</span>
+            )}
           </div>
         </div>
 
@@ -157,6 +174,10 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
                   draggable={false}
                 />
               </div>
+            ) : page.table ? (
+              <div className="mx-auto w-full max-w-5xl">
+                <TablePreviewPanel table={page.table} />
+              </div>
             ) : (
               <div className="mx-auto w-full max-w-4xl rounded-md border border-ink-200 bg-white p-4">
                 <p className="mb-2 text-[0.7rem] font-semibold uppercase tracking-wider text-ink-400">
@@ -172,7 +193,7 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-100 px-3 py-2 text-[0.72rem] text-ink-500">
           <span>
-            {page ? `${page.textSource === "ocr" ? "OCR text layer" : page.textSource === "pdf_text" ? "Digital text layer" : page.textSource === "tabular" ? "Tabular data (direct parse)" : "No text layer"}${page.ocrConfidence !== null ? ` · OCR confidence ${Math.round(page.ocrConfidence)}%` : ""}` : "—"}
+            {page ? `${page.table ? (page.table.format === "xlsx" ? "Spreadsheet (direct parse)" : "Delimited table (direct parse)") : page.textSource === "ocr" ? "OCR text layer" : page.textSource === "pdf_text" ? "Digital text layer" : page.textSource === "tabular" ? "Tabular data (direct parse)" : "No text layer"}${page.ocrConfidence !== null ? ` · OCR confidence ${Math.round(page.ocrConfidence)}%` : ""}` : "—"}
           </span>
           <Link className="font-semibold text-accent hover:underline" href={`/api/documents/${docId}/file?v=${versionId}`} target="_blank" rel="noreferrer">
             Open original file

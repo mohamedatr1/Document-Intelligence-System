@@ -537,5 +537,12 @@ SELECT 'cat_tabular_global', NULL, 'tabular', 'Tabular data', NULL, '{}', 1, now
 WHERE NOT EXISTS (SELECT 1 FROM document_categories WHERE org_id IS NULL AND key = 'tabular');
 `,
   },
+  {
+    version: 9,
+    name: "tabular-table-preview",
+    sql: /* sql */ `
+ALTER TABLE pages ADD COLUMN table_json TEXT;
+`,
+  },
 ];
 

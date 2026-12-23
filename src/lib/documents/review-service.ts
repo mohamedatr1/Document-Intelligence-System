@@ -120,7 +120,7 @@ export async function recomputeValidation(orgId: string, docId: string): Promise
     fields: snapshots,
     pages,
     document: { id: doc.id, category: doc.category, categoryConfidence: doc.category_confidence },
-    classificationAbstained: !schema,
+    classificationAbstained: safeJsonParse<{ abstained?: boolean } | null>(run.classification_json, null)?.abstained ?? !schema,
     duplicateInvoice: duplicate,
   };
   const issues = evaluateRules(ruleInput);

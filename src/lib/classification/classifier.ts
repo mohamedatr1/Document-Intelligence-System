@@ -27,7 +27,13 @@ const KEYWORDS: Record<string, CategoryKeyword[]> = {
     { term: "rechnung", weight: 2 },
     { term: "rechnungsnummer", weight: 3 },
     { term: "facture", weight: 2 },
+    { term: "facture n", weight: 3 },
+    { term: "facture num", weight: 3 },
+    { term: "fac n", weight: 1 },
     { term: "factura", weight: 2 },
+    { term: "total ttc", weight: 2 },
+    { term: "montant ht", weight: 1 },
+    { term: "tva", weight: 1 },
     { term: "amount due", weight: 1 },
     { term: "bill to", weight: 1 },
   ],
@@ -105,8 +111,15 @@ export function classifyDocument(pages: PageText[], fileNameHint?: string): Clas
   let hintCategory: string | null = null;
   if (fileNameHint) {
     const f = fileNameHint.toLowerCase();
-    for (const key of Object.keys(KEYWORDS)) {
-      if (f.includes(key.replace("_", " ")) || f.includes(key.replace("_", "-")) || f.includes(key)) {
+    const aliases: Record<string, string[]> = {
+      invoice: ["invoice", "facture", "factura", "rechnung", "fatura"],
+      receipt: ["receipt", "quittung", "recu", "reçu", "ticket"],
+      purchase_order: ["purchase order", "purchase-order", "purchase_order", "bon de commande", "bon-commande", "bestellung"],
+      contract: ["contract", "contrat", "vertrag", "contrato"],
+      registration_form: ["registration", "formulaire", "anmeldung", "inscription"],
+    };
+    for (const [key, terms] of Object.entries(aliases)) {
+      if (terms.some((term) => f.includes(term))) {
         hintCategory = key;
         hintBoost = 1;
         break;

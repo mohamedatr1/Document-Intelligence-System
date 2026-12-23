@@ -26,12 +26,13 @@ type PageRow = {
   text_source: "pdf_text" | "ocr" | "empty" | "mixed";
   text: string;
   lines_json: string;
+  table_json: string | null;
   ocr_confidence: number | null;
 };
 
 export async function loadPages(versionId: string): Promise<PageText[]> {
   const rows = await all<PageRow>(
-    "SELECT page_no, width, height, text_source, text, lines_json, ocr_confidence FROM pages WHERE document_version_id = ? ORDER BY page_no",
+    "SELECT page_no, width, height, text_source, text, lines_json, table_json, ocr_confidence FROM pages WHERE document_version_id = ? ORDER BY page_no",
     versionId,
   );
   return rows.map((r) => ({
@@ -42,6 +43,7 @@ export async function loadPages(versionId: string): Promise<PageText[]> {
     text: r.text,
     lines: safeJsonParse<PageText["lines"]>(r.lines_json, []),
     confidence: r.ocr_confidence ?? undefined,
+    table: r.table_json ? safeJsonParse<NonNullable<PageText["table"]> | null>(r.table_json, null) ?? undefined : undefined,
   }));
 }
 
@@ -78,7 +80,7 @@ export async function stageInspect(runRow: RunRow): Promise<StageResult> {
     version.id,
   );
 
-  const pageRows: { pageNo: number; png: Buffer | null; width: number; height: number; textSource: string; text: string; lines: unknown; confidence: number | null }[] = [];
+  const pageRows: { pageNo: number; png: Buffer | null; width: number; height: number; textSource: string; text: string; lines: unknown; table: PageText["table"] | null; confidence: number | null }[] = [];
   for (const page of inspected.pages) {
     const image = inspected.images.find((i) => i.pageNo === page.pageNo);
     pageRows.push({
@@ -89,6 +91,7 @@ export async function stageInspect(runRow: RunRow): Promise<StageResult> {
       textSource: page.source,
       text: page.text,
       lines: page.lines,
+      table: page.table ?? null,
       confidence: page.confidence ?? null,
     });
   }
@@ -107,10 +110,10 @@ export async function stageInspect(runRow: RunRow): Promise<StageResult> {
         imageBlobId = blob.id;
       }
       await run(
-        `INSERT INTO pages (id, org_id, document_version_id, page_no, width, height, text_source, text, lines_json, char_count, ocr_confidence, image_blob_id, created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO pages (id, org_id, document_version_id, page_no, width, height, text_source, text, lines_json, table_json, char_count, ocr_confidence, image_blob_id, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         newId("pg"), runRow.org_id, version.id, page.pageNo, page.width, page.height, page.textSource,
-        page.text, JSON.stringify(page.lines), page.text.length, page.confidence, imageBlobId, nowIso(),
+        page.text, JSON.stringify(page.lines), page.table ? JSON.stringify(page.table) : null, page.text.length, page.confidence, imageBlobId, nowIso(),
       );
     }
     await run(
@@ -138,6 +141,14 @@ export async function stageClassify(runRow: RunRow): Promise<StageResult> {
   const pages = await loadPages(runRow.document_version_id);
   let classification: ClassificationResult;
 
+  const tabularFallback = (evidence: string, reason: string): ClassificationResult => ({
+    category: "tabular",
+    confidence: 1,
+    abstained: false,
+    candidates: [{ category: "tabular", score: 1, evidence: [evidence], pageNo: pages[0]?.pageNo ?? 1 }],
+    reasons: [reason],
+  });
+
   if (runRow.requested_category) {
     classification = {
       category: runRow.requested_category,
@@ -151,17 +162,24 @@ export async function stageClassify(runRow: RunRow): Promise<StageResult> {
       "SELECT mime FROM document_versions WHERE id = ? AND org_id = ?",
       runRow.document_version_id, runRow.org_id,
     );
-    const isTabular = versionMeta?.mime === "text/csv"
-      || versionMeta?.mime === "text/tab-separated-values"
-      || versionMeta?.mime === XLSX_MIME;
-    if (isTabular) {
-      classification = {
-        category: "tabular",
-        confidence: 1,
-        abstained: false,
-        candidates: [{ category: "tabular", score: 1, evidence: ["File was parsed directly as tabular rows/columns"], pageNo: 1 }],
-        reasons: ["Source file is tabular data; OCR and invoice classification were not applied"],
-      };
+    const mime = versionMeta?.mime ?? "";
+    const isDelimited = mime === "text/csv" || mime === "text/tab-separated-values";
+    if (isDelimited) {
+      classification = tabularFallback(
+        "Delimited source file parsed directly as tabular rows/columns",
+        "Source file is delimited tabular data; OCR and invoice classification were not applied",
+      );
+    } else if (mime === XLSX_MIME) {
+      const detected = classifyDocument(pages, doc.original_filename);
+      const recognized = detected.category !== "unknown" && !detected.abstained ? getSchema(`${detected.category}@1`) : undefined;
+      if (detected.category !== "unknown" && !detected.abstained && recognized) {
+        classification = detected;
+      } else {
+        classification = tabularFallback(
+          "Spreadsheet parsed directly as tabular rows/columns",
+          "Spreadsheet content did not match a document schema; parsed directly as tabular data",
+        );
+      }
     } else {
       classification = classifyDocument(pages, doc.original_filename);
     }

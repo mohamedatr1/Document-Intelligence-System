@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { TablePreview } from "./table";
 
 export type NormalizedBox = { x: number; y: number; w: number; h: number };
 
@@ -28,6 +29,8 @@ export type PageText = {
   text: string;
   lines: TextLine[];
   confidence?: number;
+  /** Structured table preview for direct tabular parses (XLSX, CSV, TSV). */
+  table?: TablePreview;
 };
 
 export type DocText = {

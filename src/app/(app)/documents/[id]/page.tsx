@@ -8,6 +8,7 @@ import { one } from "@/lib/db/client";
 import { Card, PageHeader, formatBytes, formatDateTime, formatPercent } from "@/components/ui";
 import { StatusBadge, humanize } from "@/components/status-badge";
 import { ReviewWorkspace } from "@/components/review-workspace";
+import type { TablePreview } from "@/lib/documents/table";
 import { DocumentActions } from "@/components/document-actions";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { safeJsonParse } from "@/lib/util";
@@ -133,7 +134,7 @@ export default async function DocumentPage(props: {
         <ReviewWorkspace
           docId={doc.id}
           versionId={currentVersion?.id ?? ""}
-          pages={pages.map((p) => ({ pageNo: p.page_no, width: p.width, height: p.height, textSource: p.text_source, ocrConfidence: p.ocr_confidence, text: p.text, hasImage: Boolean(p.image_blob_id) }))}
+          pages={pages.map((p) => ({ pageNo: p.page_no, width: p.width, height: p.height, textSource: p.text_source, ocrConfidence: p.ocr_confidence, text: p.text, hasImage: Boolean(p.image_blob_id), table: p.table_json ? safeJsonParse<TablePreview | null>(p.table_json, null) : null }))}
           fields={fields.map((f) => ({
             id: f.id,
             path: f.field_path,

@@ -1,5 +1,6 @@
 import JSZip from "jszip";
 import { XMLParser } from "fast-xml-parser";
+import type { TableCellKind } from "./table";
 
 export const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 export const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -204,8 +205,6 @@ export async function extractDocx(bytes: Buffer): Promise<DocxExtraction> {
   return { lines, tables, mediaCount, warnings, securityFlags };
 }
 
-export type XlsxSheet = { name: string; rows: string[][]; formulaCount: number };
-
 function textOfXmlNode(node: unknown): string {
   if (typeof node === "string" || typeof node === "number" || typeof node === "boolean") return String(node);
   if (Array.isArray(node)) return node.map(textOfXmlNode).join("");
@@ -227,18 +226,317 @@ function asArray<T>(value: T | T[] | undefined): T[] {
   return Array.isArray(value) ? value : [value];
 }
 
-function colReferenceToIndex(ref: string): number {
-  const letters = /^([A-Z]+)/i.exec(ref)?.[1]?.toUpperCase() ?? "";
-  let index = 0;
-  for (const ch of letters) index = index * 26 + (ch.charCodeAt(0) - 64);
-  return Math.max(0, index - 1);
-}
+export type XlsxCell = {
+  /** Human-readable displayed value (dates as ISO YYYY-MM-DD, numbers rounded per cell format). */
+  text: string;
+  raw: string;
+  kind: TableCellKind;
+  bold: boolean;
+};
+
+export type XlsxRow = {
+  rowNo: number;
+  cells: (XlsxCell | null)[];
+};
+
+export type XlsxSheet = {
+  name: string;
+  /** Excel column letters for the trimmed used column range (e.g. B, C, D…). */
+  columnLabels: string[];
+  rows: XlsxRow[];
+  formulaCount: number;
+};
 
 export type XlsxExtraction = {
   sheets: XlsxSheet[];
   warnings: string[];
   securityFlags: string[];
 };
+
+const MAX_XLSX_COLUMNS = 250;
+
+const BUILTIN_FORMATS: Record<number, string> = {
+  0: "General",
+  1: "0",
+  2: "0.00",
+  3: "#,##0",
+  4: "#,##0.00",
+  9: "0%",
+  10: "0.00%",
+  11: "0.00E+00",
+  12: "# ?/?",
+  13: "# ??/??",
+  14: "mm-dd-yy",
+  15: "d-mmm-yy",
+  16: "d-mmm",
+  17: "mmm-yy",
+  18: "h:mm AM/PM",
+  19: "h:mm:ss AM/PM",
+  20: "h:mm",
+  21: "h:mm:ss",
+  22: "m/d/yy h:mm",
+  37: "#,##0 ;(#,##0)",
+  38: "#,##0 ;[Red](#,##0)",
+  39: "#,##0.00;(#,##0.00)",
+  40: "#,##0.00;[Red](#,##0.00)",
+  45: "mm:ss",
+  46: "[h]:mm:ss",
+  47: "mmss.0",
+  49: "@",
+};
+
+const DATE_BUILTIN_IDS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
+
+const CURRENCY_SYMBOL_CODES: Record<string, string> = {
+  "€": "EUR", "$": "USD", "£": "GBP", "¥": "JPY", "₹": "INR", "₣": "CHF", "₽": "RUB", "₺": "TRY",
+};
+
+type FormatSpec = {
+  kind: "date" | "percent" | "currency" | "number" | "text" | null;
+  decimals: number | null;
+  grouping: boolean;
+  currency: string | null;
+  time: boolean;
+};
+
+const DEFAULT_FORMAT: FormatSpec = { kind: null, decimals: null, grouping: false, currency: null, time: false };
+
+function stripFormatDecorations(code: string): string {
+  return code
+    .replace(/"[^"]*"/g, "")
+    .replace(/\[[^\]]*\]/g, "")
+    .replace(/\\./g, "")
+    .replace(/[_*]./g, "");
+}
+
+function countFormatDecimals(stripped: string): number | null {
+  const section = stripped.split(";")[0] ?? stripped;
+  // A dot after the numeric placeholder is the decimal separator; otherwise a comma can be a
+  // locale decimal separator, except when it is simply a three-digit thousands grouping (#,##0).
+  const separator = section.includes(".") ? "." : ",";
+  const idx = section.lastIndexOf(separator);
+  if (idx < 0) return null;
+  const tail = /^[0#?]+/.exec(section.slice(idx + 1))?.[0] ?? "";
+  if (!tail) return null;
+  if (separator === "," && tail.length === 3) return 0;
+  return Math.min(10, tail.length);
+}
+
+function parseFormatSpec(numFmtId: number, formatCode: string | null): FormatSpec {
+  if (!formatCode || formatCode.toLowerCase() === "general") return { ...DEFAULT_FORMAT };
+  const firstSection = formatCode.split(";")[0] ?? formatCode;
+  const stripped = stripFormatDecorations(firstSection);
+  const rawCurrency = /\[\$([^\]-]+)(?:-[^\]]*)?\]/.exec(firstSection)?.[1]?.trim() ?? "";
+  let currency: string | null = null;
+  if (rawCurrency) {
+    if (CURRENCY_SYMBOL_CODES[rawCurrency]) currency = CURRENCY_SYMBOL_CODES[rawCurrency];
+    else if (/^[A-Za-z]{2,5}$/.test(rawCurrency)) currency = rawCurrency.toUpperCase();
+    else if (rawCurrency.length <= 3) currency = rawCurrency;
+  } else {
+    for (const [symbol, code] of Object.entries(CURRENCY_SYMBOL_CODES)) {
+      if (firstSection.includes(symbol)) { currency = code; break; }
+    }
+  }
+  const isDate = DATE_BUILTIN_IDS.has(numFmtId) || /[ymdhs]/i.test(stripped);
+  const isPercent = numFmtId === 9 || numFmtId === 10 || firstSection.includes("%");
+  const isText = numFmtId === 49 || stripped.includes("@");
+  const isNumeric = /[0#?]/.test(stripped) && !isDate;
+  let kind: FormatSpec["kind"] = null;
+  if (isDate) kind = "date";
+  else if (isPercent) kind = "percent";
+  else if (currency) kind = "currency";
+  else if (isText && !isNumeric) kind = "text";
+  else if (isNumeric) kind = "number";
+  const decimals = kind === "date" || kind === "text" ? null : countFormatDecimals(stripped);
+  return {
+    kind,
+    decimals: kind === "percent" && decimals === null ? 0 : decimals,
+    grouping: /[\d#?],/.test(stripped),
+    currency,
+    time: /[hs]/i.test(stripped),
+  };
+}
+
+type StyledFormat = FormatSpec & { bold: boolean };
+
+type StyleTable = {
+  xfs: StyledFormat[];
+  date1904: boolean;
+};
+
+function parseStyles(xml: string | null, parser: XMLParser): Pick<StyleTable, "xfs"> {
+  if (!xml) return { xfs: [] };
+  let root: Record<string, unknown> | undefined;
+  try {
+    const parsed = parser.parse(xml) as Record<string, unknown>;
+    root = parsed.styleSheet as Record<string, unknown> | undefined;
+  } catch {
+    return { xfs: [] };
+  }
+  if (!root) return { xfs: [] };
+
+  const customFormats = new Map<number, string>();
+  const numFmtsContainer = root.numFmts as Record<string, unknown> | undefined;
+  for (const node of asArray(numFmtsContainer?.numFmt as Record<string, unknown>[] | Record<string, unknown> | undefined)) {
+    if (!node || typeof node !== "object") continue;
+    const id = Number(node["@_numFmtId"]);
+    if (Number.isFinite(id)) customFormats.set(id, String(node["@_formatCode"] ?? ""));
+  }
+
+  const fonts: boolean[] = [];
+  const fontsContainer = root.fonts as Record<string, unknown> | undefined;
+  for (const node of asArray(fontsContainer?.font as Record<string, unknown>[] | Record<string, unknown> | undefined)) {
+    if (!node || typeof node !== "object") { fonts.push(false); continue; }
+    fonts.push(node.b !== undefined);
+  }
+
+  const xfs: StyledFormat[] = [];
+  const xfContainer = root.cellXfs as Record<string, unknown> | undefined;
+  for (const node of asArray(xfContainer?.xf as Record<string, unknown>[] | Record<string, unknown> | undefined)) {
+    if (!node || typeof node !== "object") {
+      xfs.push({ ...DEFAULT_FORMAT, bold: false });
+      continue;
+    }
+    const numFmtId = Number(node["@_numFmtId"] ?? 0);
+    const fontId = Number(node["@_fontId"] ?? 0);
+    const formatCode = customFormats.get(numFmtId) ?? BUILTIN_FORMATS[numFmtId] ?? null;
+    xfs.push({ ...parseFormatSpec(Number.isFinite(numFmtId) ? numFmtId : 0, formatCode), bold: Boolean(fonts[fontId]) });
+  }
+  return { xfs };
+}
+
+function colIndexToLetters(index: number): string {
+  let n = index + 1;
+  let out = "";
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+function formatDecimal(value: number, decimals: number | null, grouping: boolean): string {
+  const fractionDigits = decimals === null ? 10 : Math.max(0, Math.min(10, decimals));
+  return new Intl.NumberFormat("en-US", {
+    useGrouping: grouping,
+    minimumFractionDigits: decimals === null ? 0 : fractionDigits,
+    maximumFractionDigits: fractionDigits,
+  }).format(value);
+}
+
+function formatGeneralNumber(value: number): string {
+  // Drop binary floating-point noise (e.g. 0.14000000000000001 → 0.14) the way a spreadsheet does.
+  const cleaned = Number(value.toPrecision(15));
+  if (!Number.isFinite(cleaned)) return String(value);
+  return new Intl.NumberFormat("en-US", { useGrouping: false, maximumFractionDigits: 10 }).format(cleaned);
+}
+
+function excelSerialToDate(serial: number, date1904: boolean, withTime: boolean): string | null {
+  if (!Number.isFinite(serial) || serial <= 0 || serial > 2_958_465.999999) return null;
+  const wholeDays = Math.floor(serial);
+  const fraction = serial - wholeDays;
+  // Excel's 1900 date system contains a fictitious 1900-02-29, so serials >= 61 are offset by one day.
+  const base = date1904
+    ? Date.UTC(1904, 0, 1)
+    : wholeDays >= 60
+      ? Date.UTC(1899, 11, 30)
+      : Date.UTC(1899, 11, 31);
+  const ms = base + wholeDays * 86_400_000 + Math.round(fraction * 86_400_000);
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return null;
+  const dateText = `${String(d.getUTCFullYear()).padStart(4, "0")}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+  if (withTime && fraction > 0) {
+    return `${dateText} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+  }
+  return dateText;
+}
+
+function isoDateToDisplay(raw: string): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw.trim());
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
+}
+
+function formatNumericCell(value: number, spec: FormatSpec): { text: string; kind: TableCellKind } {
+  if (spec.kind === "percent") {
+    return { text: `${formatDecimal(value * 100, spec.decimals ?? 0, false)}%`, kind: "percent" };
+  }
+  if (spec.kind === "currency") {
+    const numberText = formatDecimal(value, spec.decimals ?? 2, spec.grouping);
+    return { text: spec.currency ? `${numberText} ${spec.currency}` : numberText, kind: "currency" };
+  }
+  if (spec.kind === "number" && spec.decimals !== null) {
+    return { text: formatDecimal(value, spec.decimals, spec.grouping), kind: "number" };
+  }
+  return { text: formatGeneralNumber(value), kind: "number" };
+}
+
+function collapseCellText(value: string): string {
+  return value.replace(/\r?\n/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function parseXlsxCell(
+  cellNode: Record<string, unknown>,
+  sharedStrings: string[],
+  style: StyledFormat,
+  date1904: boolean,
+): XlsxCell | null {
+  const cellType = String(cellNode["@_t"] ?? "");
+  const raw = (() => {
+    const v = cellNode.v;
+    if (v === undefined || v === null) return "";
+    return typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? String(v) : textOfXmlNode(v);
+  })();
+  const bold = style.bold;
+
+  if (cellType === "s") {
+    const index = Number(raw);
+    const text = collapseCellText(sharedStrings[index] ?? "");
+    return text ? { text, raw, kind: "text", bold } : null;
+  }
+  if (cellType === "inlineStr") {
+    const text = collapseCellText(textOfXmlNode(cellNode.is));
+    return text ? { text, raw: text, kind: "text", bold } : null;
+  }
+  if (cellType === "str") {
+    const text = collapseCellText(raw);
+    return text ? { text, raw, kind: "text", bold } : null;
+  }
+  if (cellType === "b") {
+    const text = raw === "1" || /^true$/i.test(raw) ? "TRUE" : "FALSE";
+    return { text, raw, kind: "boolean", bold };
+  }
+  if (cellType === "e") {
+    const text = raw || "#ERROR";
+    return { text, raw, kind: "error", bold };
+  }
+  if (cellType === "d") {
+    const display = isoDateToDisplay(raw);
+    return { text: display ?? collapseCellText(raw), raw, kind: display ? "date" : "text", bold };
+  }
+
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const numeric = Number(trimmed);
+  if (!Number.isFinite(numeric)) {
+    const text = collapseCellText(trimmed);
+    return text ? { text, raw, kind: "text", bold } : null;
+  }
+
+  if (style.kind === "date") {
+    const dateText = excelSerialToDate(numeric, date1904, style.time);
+    if (dateText) return { text: dateText, raw, kind: "date", bold };
+  }
+  const formatted = formatNumericCell(numeric, style);
+  return { text: formatted.text, raw, kind: formatted.kind, bold };
+}
+
+function colReferenceToIndex(ref: string): number {
+  const letters = /^([A-Z]+)/i.exec(ref)?.[1]?.toUpperCase() ?? "";
+  let index = 0;
+  for (const ch of letters) index = index * 26 + (ch.charCodeAt(0) - 64);
+  return Math.max(0, index - 1);
+}
 
 export async function extractXlsx(bytes: Buffer): Promise<XlsxExtraction> {
   const zip = await loadZipSafely(bytes);
@@ -258,6 +556,9 @@ export async function extractXlsx(bytes: Buffer): Promise<XlsxExtraction> {
     throw new OfficeParseError(`XLSX workbook XML could not be parsed: ${(err as Error).message}`);
   }
   const workbookObj = workbook.workbook as Record<string, unknown> | undefined;
+  const workbookPr = workbookObj?.workbookPr as Record<string, unknown> | undefined;
+  const date1904Raw = String(workbookPr?.["@_date1904"] ?? "").toLowerCase();
+  const date1904 = date1904Raw === "1" || date1904Raw === "true";
   const sheetsContainer = workbookObj?.sheets as Record<string, unknown> | undefined;
   const sheetMeta = asArray(sheetsContainer?.sheet as Record<string, unknown>[] | Record<string, unknown> | undefined);
   const sheetNames = sheetMeta.map((sheet, index) => String(sheet?.["@_name"] ?? `Sheet ${index + 1}`));
@@ -274,6 +575,10 @@ export async function extractXlsx(bytes: Buffer): Promise<XlsxExtraction> {
     } catch { /* shared strings unavailable; inline values still parse */ }
   }
 
+  const stylesXml = await readEntryText(zip, "xl/styles.xml");
+  const styles = parseStyles(stylesXml, parser);
+  const defaultStyle: StyledFormat = { ...DEFAULT_FORMAT, bold: false };
+
   const sheetFiles = Object.keys(zip.files)
     .filter((name) => /^xl\/worksheets\/sheet\d+\.xml$/.test(name))
     .sort((a, b) => {
@@ -287,6 +592,7 @@ export async function extractXlsx(bytes: Buffer): Promise<XlsxExtraction> {
   const warnings: string[] = [];
   const securityFlags: string[] = [];
   let totalFormulas = 0;
+
   for (let fileIndex = 0; fileIndex < sheetFiles.length; fileIndex++) {
     const sheetXml = await readEntryText(zip, sheetFiles[fileIndex]);
     if (!sheetXml) continue;
@@ -298,45 +604,54 @@ export async function extractXlsx(bytes: Buffer): Promise<XlsxExtraction> {
     }
     const worksheet = sheetObj.worksheet as Record<string, unknown> | undefined;
     const sheetData = worksheet?.sheetData as Record<string, unknown> | undefined;
-    const rows: string[][] = [];
+
+    const parsedRows: { rowNo: number; cells: Map<number, XlsxCell> }[] = [];
+    const usedColumns = new Set<number>();
     let formulaCount = 0;
+    let nextRowNo = 1;
+
     for (const rowNode of asArray(sheetData?.row as Record<string, unknown>[] | Record<string, unknown> | undefined)) {
-      const cells: string[] = [];
+      if (!rowNode || typeof rowNode !== "object") continue;
+      const rAttr = Number(rowNode["@_r"]);
+      const rowNo = Number.isFinite(rAttr) && rAttr > 0 ? rAttr : nextRowNo;
+      nextRowNo = rowNo + 1;
+      const cellsByCol = new Map<number, XlsxCell>();
       let sequentialColumn = 0;
       for (const cellNode of asArray(rowNode.c as Record<string, unknown>[] | Record<string, unknown> | undefined)) {
         if (!cellNode || typeof cellNode !== "object") continue;
         const ref = String(cellNode["@_r"] ?? "");
         const column = ref ? colReferenceToIndex(ref) : sequentialColumn;
         sequentialColumn = column + 1;
-        if (column >= 250) continue;
-        const cellType = String(cellNode["@_t"] ?? "");
-        let value = "";
-        if (cellType === "s") {
-          const index = Number(textOfXmlNode(cellNode.v));
-          value = sharedStrings[index] ?? "";
-        } else if (cellType === "inlineStr") {
-          value = textOfXmlNode(cellNode.is);
-        } else if (cellType === "b") {
-          value = textOfXmlNode(cellNode.v) === "1" ? "TRUE" : "FALSE";
-        } else if (cellType === "e") {
-          value = textOfXmlNode(cellNode.v) || "#ERROR";
-        } else {
-          value = textOfXmlNode(cellNode.v);
-        }
+        if (column >= MAX_XLSX_COLUMNS) continue;
         if (cellNode.f !== undefined) formulaCount += 1;
-        cells[column] = String(value ?? "").replace(/\r?\n/g, " ").trim();
+        const styleIndex = Number(cellNode["@_s"] ?? 0);
+        const style = Number.isFinite(styleIndex) ? styles.xfs[styleIndex] ?? defaultStyle : defaultStyle;
+        const cell = parseXlsxCell(cellNode, sharedStrings, style, date1904);
+        if (!cell || !cell.text) continue;
+        cellsByCol.set(column, cell);
+        usedColumns.add(column);
       }
-      while (cells.length && cells[cells.length - 1] === undefined) cells.pop();
-      if (cells.some((cell) => cell && cell.length > 0)) rows.push(Array.from(cells, (cell) => cell ?? ""));
+      if (cellsByCol.size > 0) parsedRows.push({ rowNo, cells: cellsByCol });
     }
-    const width = rows.reduce((max, row) => Math.max(max, row.length), 0);
-    const normalized = rows.map((row) => row.length < width ? [...row, ...Array(width - row.length).fill("")] : row);
-    if (normalized.length > 0) {
-      const name = sheetNames[fileIndex] ?? `Sheet ${fileIndex + 1}`;
-      sheets.push({ name, rows: normalized, formulaCount });
-      totalFormulas += formulaCount;
-    }
+
+    if (usedColumns.size === 0) continue;
+    const minCol = Math.min(...usedColumns);
+    const maxCol = Math.max(...usedColumns);
+    const width = maxCol - minCol + 1;
+    const columnLabels = Array.from({ length: width }, (_, i) => colIndexToLetters(minCol + i));
+    const rows: XlsxRow[] = parsedRows.map((row) => {
+      const cells: (XlsxCell | null)[] = Array.from({ length: width }, () => null);
+      for (const [col, cell] of row.cells) {
+        const idx = col - minCol;
+        if (idx >= 0 && idx < width) cells[idx] = cell;
+      }
+      return { rowNo: row.rowNo, cells };
+    });
+    const name = sheetNames[fileIndex] ?? `Sheet ${fileIndex + 1}`;
+    sheets.push({ name, columnLabels, rows, formulaCount });
+    totalFormulas += formulaCount;
   }
+
   if (!sheets.length) throw new OfficeParseError("XLSX contains no readable cell data");
   if (totalFormulas > 0) {
     warnings.push(`XLSX contains ${totalFormulas} formula cell(s); formulas are never evaluated and only cached/inert values are read`);
