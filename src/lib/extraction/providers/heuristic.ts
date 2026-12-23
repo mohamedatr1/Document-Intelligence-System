@@ -155,6 +155,7 @@ function rejectPartyValue(value: string): boolean {
   if (/^(?:in[\s-]*progress|inprogress|unpaid|paid|pending|overdue|active|inactive|open|closed|draft|status)$/i.test(text)) return true;
   if (/^(?:amount\s+due|total\s+(?:amount|due)|balance\s+due|subtotal|net\s+amount|invoice\s+status|payment\s+status|company\s+name)$/i.test(text)) return true;
   if (/\b(?:accounting|invoice|due|issue|order|delivery|statement|document|effective|expiry)\s*date$/i.test(text)) return true;
+  if (/^(?:invoice|facture|facture\s*n[°o]?|bon\s+de\s+commande|purchase\s+order|receipt|reçu|credit\s+note|devis|invoice\s+summary|supplier|vendor|seller|buyer|customer|client)$/iu.test(text)) return true;
   if (/company\s*\/\s*individual|name\s+and\s+last\s+name|\(example\b|\bbilled\b|delivery\s*type|delivery\s*mode|payment\s*terms?/i.test(text)) return true;
   return looksLikeIdentifierValue(value) || looksLikeInstructionOrLabel(value);
 }
@@ -176,6 +177,7 @@ function isPlausiblePartyName(value: string): boolean {
   if (/^(?:in[\s-]*progress|unpaid|paid|pending|overdue|active|inactive|open|closed|draft|status)$/i.test(text)) return false;
   if (/^(?:amount\s+due|total\s+(?:amount|due)|balance\s+due|subtotal|net\s+amount|invoice\s+status|payment\s+status|company\s+name)$/i.test(text)) return false;
   if (/\b(?:accounting|invoice|due|issue|order|delivery|statement|document|effective|expiry)\s*date$/i.test(text)) return false;
+  if (/^(?:invoice|facture|facture\s*n[°o]?|bon\s+de\s+commande|purchase\s+order|receipt|reçu|credit\s+note|devis|invoice\s+summary|supplier|vendor|seller|buyer|customer|client)$/iu.test(text)) return false;
   if (/company\s*\/\s*individual|name\s+and\s+last\s+name|\(example\b|\bbilled\b|delivery\s*type|delivery\s*mode|payment\s*terms?/i.test(text)) return false;
   if (/invoice|receipt|rechnung|facture|credit\s*note|statement|purchase\s*order|bill\s*to|ship\s*to|sold\s*to|accounts?\s+payable|synthetic\s+fixture|software\s+testing|sample\s+business|status|progress|unpaid|pending|overdue|فاتورة|ضريبية|وصل|إيصال|عقد|اتفاقية|طلب\s+شراء|سند|جريدة|رسمية|الجمهورية/i.test(text)) return false;
   if (/[@|]|https?:\/\/|www\./i.test(text)) return false;
