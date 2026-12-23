@@ -280,6 +280,11 @@ export function classifyDocument(pages: PageText[], fileNameHint?: string): Clas
   const reasons: string[] = [];
 
   if (!top || top.rawScore < 3) {
+    const compactChars = pages.reduce((sum, page) => sum + page.text.replace(/\s+/g, "").length, 0);
+    if (compactChars >= 400) {
+      reasons.push("No specific category matched; applying general document schema");
+      return { category: "generic", confidence: 0.62, abstained: false, candidates, reasons };
+    }
     reasons.push("Insufficient textual evidence for any category");
     return { category: "unknown", confidence: 0, abstained: true, candidates, reasons };
   }
