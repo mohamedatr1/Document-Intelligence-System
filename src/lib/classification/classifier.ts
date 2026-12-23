@@ -29,13 +29,18 @@ const KEYWORDS: Record<string, CategoryKeyword[]> = {
     { term: "facture", weight: 2 },
     { term: "facture n", weight: 3 },
     { term: "facture num", weight: 3 },
-    { term: "fac n", weight: 1 },
     { term: "factura", weight: 2 },
-    { term: "total ttc", weight: 2 },
     { term: "montant ht", weight: 1 },
     { term: "tva", weight: 1 },
     { term: "amount due", weight: 1 },
     { term: "bill to", weight: 1 },
+    // Arabic: invoice / bill
+    { term: "فاتورة", weight: 3 },
+    { term: "الفاتورة", weight: 1 },
+    { term: "رقم الفاتورة", weight: 3 },
+    { term: "رقم التسلسل", weight: 1 },
+    { term: "السعر الإجمالي", weight: 1 },
+    { term: "الرسم على القيمة المضافة", weight: 1 },
   ],
   receipt: [
     { term: "receipt", weight: 3 },
@@ -45,6 +50,12 @@ const KEYWORDS: Record<string, CategoryKeyword[]> = {
     { term: "change due", weight: 2 },
     { term: "cashier", weight: 2 },
     { term: "till", weight: 1 },
+    { term: "reçu", weight: 2 },
+    { term: "ticket de caisse", weight: 3 },
+    // Arabic: receipt
+    { term: "إيصال", weight: 3 },
+    { term: "وصل", weight: 1 },
+    { term: "إيصال دفع", weight: 3 },
   ],
   purchase_order: [
     { term: "purchase order", weight: 3 },
@@ -52,31 +63,78 @@ const KEYWORDS: Record<string, CategoryKeyword[]> = {
     { term: "po no", weight: 2 },
     { term: "bestellung", weight: 2 },
     { term: "bon de commande", weight: 3 },
+    { term: "bon pour commande", weight: 2 },
+    { term: "bon-commande", weight: 3 },
+    { term: "suivi de la commande", weight: 1 },
+    { term: "validité de la commande", weight: 1 },
+    { term: "commande acceptée", weight: 1 },
+    { term: "fournisseur", weight: 2 },
+    { term: "acheteur", weight: 1 },
     { term: "order confirmation", weight: 2 },
     { term: "delivery date", weight: 1 },
+    // Arabic: purchase order / purchase voucher
+    { term: "سند طلب", weight: 4 },
+    { term: "طلب شراء", weight: 4 },
+    { term: "أمر شراء", weight: 4 },
+    { term: "المورد", weight: 2 },
+    { term: "المشتري", weight: 1 },
+    { term: "الكمية", weight: 1 },
+    { term: "سعر الوحدة", weight: 1 },
+    { term: "أجل التسليم", weight: 1 },
+    { term: "مكان التسليم", weight: 1 },
+    { term: "شروط الدفع", weight: 1 },
   ],
   contract: [
     { term: "agreement", weight: 3 },
     { term: "contract", weight: 2 },
     { term: "vertrag", weight: 2 },
     { term: "contrat", weight: 2 },
+    { term: "convention", weight: 2 },
+    { term: "cahier des charges", weight: 3 },
+    { term: "appel d'offres", weight: 2 },
+    { term: "conditions générales", weight: 1 },
     { term: "governing law", weight: 3 },
     { term: "party a", weight: 2 },
     { term: "whereas", weight: 2 },
     { term: "terms and conditions", weight: 1 },
+    // Arabic: contract / agreement
+    { term: "عقد", weight: 2 },
+    { term: "اتفاقية", weight: 3 },
+    { term: "الطرف الأول", weight: 3 },
+    { term: "الطرف الثاني", weight: 3 },
+    { term: "شروط عامة", weight: 1 },
   ],
   registration_form: [
     { term: "registration form", weight: 3 },
     { term: "application form", weight: 3 },
     { term: "anmeldung", weight: 3 },
     { term: "formulaire", weight: 2 },
+    { term: "formulaire de demande", weight: 3 },
+    { term: "inscription", weight: 2 },
+    { term: "immatriculation", weight: 2 },
+    { term: "candidature", weight: 2 },
     { term: "applicant", weight: 2 },
     { term: "date of birth", weight: 2 },
     { term: "register", weight: 1 },
+    // Arabic: form / application / registration
+    { term: "استمارة", weight: 3 },
+    { term: "استمارة طلب", weight: 4 },
+    { term: "طلب الحصول", weight: 2 },
+    { term: "تسجيل", weight: 2 },
+    { term: "ترشح", weight: 2 },
   ],
 };
 
 export const CLASSIFIER_VERSION = "rules-v1";
+
+/** Normalize text only for keyword matching: case, Arabic diacritics/tatweel and alef variants. */
+function normalizeMatchText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[\u0622\u0623\u0625]/g, "\u0627")
+    .replace(/\u0649/g, "\u064A");
+}
 
 /**
  * Deterministic, explainable classifier. It intentionally abstains ("unknown") when the
@@ -85,23 +143,25 @@ export const CLASSIFIER_VERSION = "rules-v1";
 export function classifyDocument(pages: PageText[], fileNameHint?: string): ClassificationResult {
   const scores = new Map<string, { score: number; evidence: string[]; pageNo: number | null }>();
   const seenTerms = new Set<string>();
+  const titleBoosted = new Set<string>();
 
   for (const page of pages) {
     for (const line of page.lines) {
-      const lower = line.text.toLowerCase();
+      const lower = normalizeMatchText(line.text);
       for (const [category, keywords] of Object.entries(KEYWORDS)) {
         for (const kw of keywords) {
           if (seenTerms.has(`${category}:${kw.term}`)) continue;
-          if (lower.includes(kw.term)) {
-            seenTerms.add(`${category}:${kw.term}`);
-            const entry = scores.get(category) ?? { score: 0, evidence: [], pageNo: null };
-            // Title-region hits (top 25% of page 1) carry extra weight.
-            const titleBoost = page.pageNo === 1 && line.bbox.y < 0.25 ? 1 : 0;
-            entry.score += kw.weight + titleBoost;
-            entry.evidence.push(line.text.slice(0, 160));
-            entry.pageNo = entry.pageNo ?? page.pageNo;
-            scores.set(category, entry);
-          }
+          const term = normalizeMatchText(kw.term);
+          if (!term || !lower.includes(term)) continue;
+          seenTerms.add(`${category}:${kw.term}`);
+          const entry = scores.get(category) ?? { score: 0, evidence: [], pageNo: null };
+          // Title-region hits (top 15% of page 1) carry a single extra point per category.
+          const titleBoost = !titleBoosted.has(category) && page.pageNo === 1 && line.bbox.y < 0.15 ? 1 : 0;
+          if (titleBoost) titleBoosted.add(category);
+          entry.score += kw.weight + titleBoost;
+          entry.evidence.push(line.text.slice(0, 160));
+          entry.pageNo = entry.pageNo ?? page.pageNo;
+          scores.set(category, entry);
         }
       }
     }

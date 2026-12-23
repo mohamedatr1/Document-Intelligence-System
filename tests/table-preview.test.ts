@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { TablePreviewPanel } from "@/components/table-preview";
+import { TextPreviewPanel } from "@/components/text-preview";
 import type { TablePreview } from "@/lib/documents/table";
 
 const table: TablePreview = {
@@ -44,5 +45,16 @@ describe("TablePreviewPanel", () => {
     const cellStart = html.lastIndexOf("<td", valueIndex);
     expect(html.slice(cellStart, valueIndex)).toContain('data-evidence-highlight="true"');
     expect(html.indexOf('data-evidence-highlight="true"')).toBeGreaterThan(0);
+  });
+
+  it("highlights the matched evidence line in the text preview", () => {
+    const html = renderToStaticMarkup(React.createElement(TextPreviewPanel, {
+      text: "BON DE COMMANDE\nN° BC-1 Date : 20/02/2026\nAcheteur | Fournisseur",
+      highlights: [{ snippet: "N° BC-1 Date : 20/02/2026", bbox: null }],
+    }));
+    expect(html).toContain('data-text-highlight="true"');
+    expect(html).toContain("rounded-full bg-[#1f6f5c]");
+    const highlightedIndex = html.indexOf('data-text-highlight="true"');
+    expect(html.slice(highlightedIndex, highlightedIndex + 400)).toContain("BC-1");
   });
 });

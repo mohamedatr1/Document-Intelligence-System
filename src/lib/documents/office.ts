@@ -141,6 +141,8 @@ function docxTableRows(tableNode: OrderedNode): string[][] {
 
 export type DocxExtraction = {
   lines: string[];
+  /** Parallel to lines: table rows keep their individual cell texts; paragraphs are null. */
+  lineCells: (string[] | null)[];
   tables: number;
   mediaCount: number;
   warnings: string[];
@@ -169,6 +171,7 @@ export async function extractDocx(bytes: Buffer): Promise<DocxExtraction> {
   const bodyNode = documentNode ? childrenOf(documentNode, "document").find((node) => tagOf(node) === "body") : undefined;
   if (!bodyNode) throw new OfficeParseError("DOCX is missing the document body");
   const lines: string[] = [];
+  const lineCells: (string[] | null)[] = [];
   let tables = 0;
   const visitBody = (children: OrderedNode[]) => {
     for (const child of children) {
@@ -176,19 +179,31 @@ export async function extractDocx(bytes: Buffer): Promise<DocxExtraction> {
       if (!tag) continue;
       if (tag === "p") {
         const text = docxParagraphText(child);
-        if (text) lines.push(text);
+        if (text) {
+          lines.push(text);
+          lineCells.push(null);
+        }
       } else if (tag === "tbl") {
         tables += 1;
         const rows = docxTableRows(child);
-        for (const row of rows) lines.push(row.join(" | "));
-        if (rows.length) lines.push("");
+        for (const row of rows) {
+          lines.push(row.join(" | "));
+          lineCells.push(row);
+        }
+        if (rows.length) {
+          lines.push("");
+          lineCells.push(null);
+        }
       } else if (tag === "sdt" || tag === "sdtContent") {
         visitBody(childrenOf(child, tag));
       }
     }
   };
   visitBody(childrenOf(bodyNode, "body"));
-  while (lines.length && lines[lines.length - 1] === "") lines.pop();
+  while (lines.length && lines[lines.length - 1] === "") {
+    lines.pop();
+    lineCells.pop();
+  }
   const mediaCount = Object.keys(zip.files).filter((name) => name.startsWith("word/media/") && !zip.files[name].dir).length;
   const hasMacros = Boolean(zip.file("word/vbaProject.bin"));
   const warnings: string[] = [];
@@ -202,7 +217,7 @@ export async function extractDocx(bytes: Buffer): Promise<DocxExtraction> {
     securityFlags.push("docx_macro_present");
   }
   if (!lines.length) throw new OfficeParseError("DOCX contains no extractable text or tables");
-  return { lines, tables, mediaCount, warnings, securityFlags };
+  return { lines, lineCells, tables, mediaCount, warnings, securityFlags };
 }
 
 function textOfXmlNode(node: unknown): string {

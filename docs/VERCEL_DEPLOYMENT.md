@@ -43,12 +43,16 @@ This application runs as a Vercel-native deployment:
   alignments are preserved, and both XLSX and CSV/TSV get a structured table preview
   (`pages.table_json`) in the review workspace with evidence-cell highlighting. XLSX content
   is classified automatically when it matches a schema (e.g. invoice) and otherwise falls back
-  to `tabular`; missing required fields in spreadsheet forms remain visible as empty manual-fill
-  review items instead of being guessed. CSV/TSV supports comma, semicolon, tab and pipe
-  delimiters, quoted fields/newlines, UTF-8/UTF-16, Windows-1256 (Arabic) and Windows-1252
-  (French), localized decimal/thousands separators, and is always classified as `tabular`
-  (never assumed to be an invoice). CSV exports neutralise `=`, `+`, `-` and `@` formula
-  injection. Limits: 2,000 rows and 200 columns by default (`DOC_INTEL_MAX_TABULAR_*`).
+  to `tabular`; missing required fields in spreadsheet/docx form templates remain visible as
+  empty manual-fill review items instead of being guessed. DOCX tables keep per-cell columns.
+  Classification and extraction cover English, French and Arabic business documents,
+  including Arabic-Indic digits and DZD/DA/دج currency notation; bracket placeholders such as
+  `[date]` or `[الرقم]` are not extracted as values. CSV/TSV supports comma, semicolon, tab
+  and pipe delimiters, quoted fields/newlines, UTF-8/UTF-16, Windows-1256 (Arabic) and
+  Windows-1252 (French), localized decimal/thousands separators, and is always classified as
+  `tabular` (never assumed to be an invoice). Text/DOCX previews also highlight the selected
+  field's source line. CSV exports neutralise `=`, `+`, `-` and `@` formula injection.
+  Limits: 2,000 rows and 200 columns by default (`DOC_INTEL_MAX_TABULAR_*`).
 
 ## Required configuration
 

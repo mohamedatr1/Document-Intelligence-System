@@ -96,30 +96,33 @@ export function evaluateRules(input: ValidationInput): ValidationIssue[] {
 
   for (const field of fields) {
     if (field.method === "human") continue;
-    if (field.evidenceStatus === "unsupported") {
-      issues.push({
-        ruleCode: "DOC-EVID-002",
-        severity: "error",
-        fieldPath: field.path,
-        message: `No verifiable source evidence for "${field.label}"; the value cannot be approved`,
-        passed: false,
-      });
-    } else if (field.evidenceStatus === "none") {
-      issues.push({
-        ruleCode: "DOC-EVID-003",
-        severity: "warning",
-        fieldPath: field.path,
-        message: `Field "${field.label}" has no evidence reference`,
-        passed: false,
-      });
-    } else if (field.evidenceStatus === "weak") {
-      issues.push({
-        ruleCode: "DOC-EVID-001",
-        severity: "warning",
-        fieldPath: field.path,
-        message: `Evidence for "${field.label}" is weak (low OCR confidence or value not inside the quoted snippet)`,
-        passed: false,
-      });
+    const hasValue = field.normalizedValue !== null && field.normalizedValue !== undefined;
+    if (hasValue) {
+      if (field.evidenceStatus === "unsupported") {
+        issues.push({
+          ruleCode: "DOC-EVID-002",
+          severity: "error",
+          fieldPath: field.path,
+          message: `No verifiable source evidence for "${field.label}"; the value cannot be approved`,
+          passed: false,
+        });
+      } else if (field.evidenceStatus === "none") {
+        issues.push({
+          ruleCode: "DOC-EVID-003",
+          severity: "warning",
+          fieldPath: field.path,
+          message: `Field "${field.label}" has no evidence reference`,
+          passed: false,
+        });
+      } else if (field.evidenceStatus === "weak") {
+        issues.push({
+          ruleCode: "DOC-EVID-001",
+          severity: "warning",
+          fieldPath: field.path,
+          message: `Evidence for "${field.label}" is weak (low OCR confidence or value not inside the quoted snippet)`,
+          passed: false,
+        });
+      }
     }
     if (field.validationStatus === "invalid") {
       issues.push({
@@ -309,7 +312,7 @@ export function passedChecks(input: ValidationInput): ValidationIssue[] {
     ok("DOC-CLASS-001", "Tabular source parsed directly as rows and columns; no extraction schema is required");
   }
 
-  const autoFields = fields.filter((f) => f.method !== "human");
+  const autoFields = fields.filter((f) => f.method !== "human" && f.normalizedValue !== null && f.normalizedValue !== undefined);
   if (autoFields.length) {
     if (!autoFields.some((f) => f.validationStatus === "invalid")) {
       ok("DOC-STRUCT-001", `All ${autoFields.length} extracted values matched their declared schema type`);

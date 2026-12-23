@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePreviewPanel } from "@/components/table-preview";
+import { TextPreviewPanel } from "@/components/text-preview";
 import { ProgressBar, formatPercent } from "@/components/ui";
 import type { TablePreview } from "@/lib/documents/table";
 
@@ -129,8 +130,8 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
   const page = pages.find((p) => p.pageNo === pageNo) ?? pages[0];
   const pageCount = pages.length;
 
-  const tableHighlights = useMemo(() => {
-    if (!page?.table) return [];
+  const pageHighlights = useMemo(() => {
+    if (!page) return [];
     const source = showAllEvidence
       ? fields.flatMap((field) => field.evidence)
       : selected?.evidence ?? [];
@@ -166,7 +167,12 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
                 </button>
               </>
             ) : (
-              <span className="chip chip-neutral">Text view</span>
+              <>
+                <span className="chip chip-neutral">Text view</span>
+                <button type="button" className={`btn btn-sm ${showAllEvidence ? "btn-primary" : ""}`} onClick={() => setShowAllEvidence((v) => !v)} aria-pressed={showAllEvidence}>
+                  All evidence
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -195,15 +201,10 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
               </div>
             ) : page.table ? (
               <div className="mx-auto w-full max-w-5xl">
-                <TablePreviewPanel table={page.table} highlights={tableHighlights} />
+                <TablePreviewPanel table={page.table} highlights={pageHighlights} />
               </div>
             ) : (
-              <div className="mx-auto w-full max-w-4xl rounded-md border border-ink-200 bg-white p-4">
-                <p className="mb-2 text-[0.7rem] font-semibold uppercase tracking-wider text-ink-400">
-                  {page.textSource === "tabular" ? "Parsed table preview" : "Extracted text preview"}
-                </p>
-                <pre className="whitespace-pre-wrap break-words font-mono text-[0.78rem] leading-relaxed text-ink-800">{page.text || "No text was extracted from this page."}</pre>
-              </div>
+              <TextPreviewPanel text={page.text} highlights={pageHighlights} />
             )
           ) : (
             <p className="p-8 text-center text-[0.85rem] text-ink-500">No rendered pages are available for this version.</p>

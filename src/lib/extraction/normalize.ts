@@ -9,19 +9,39 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   "€": "EUR", "$": "USD", "£": "GBP", "¥": "JPY", "₹": "INR", "₣": "CHF",
 };
 
+const ARABIC_DIGITS = /[\u0660-\u0669\u06F0-\u06F9]/;
+
+/** Convert Arabic-Indic digits and separators to ASCII for numeric/date parsing. */
+export function normalizeDigits(value: string): string {
+  if (!ARABIC_DIGITS.test(value) && !/[٫٬]/.test(value)) return value;
+  return value
+    .replace(/[\u0660-\u0669]/g, (ch) => String(ch.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (ch) => String(ch.charCodeAt(0) - 0x06F0))
+    .replace(/\u066B/g, ".")
+    .replace(/\u066C/g, ",");
+}
+
+function stripArabicDiacritics(value: string): string {
+  return value.replace(/[\u064B-\u065F\u0670\u0640]/g, "");
+}
+
 export function parseAmount(raw: unknown): NormalizeResult<number> {
   if (typeof raw === "number") {
     return { value: Number.isFinite(raw) ? raw : null, changed: false, ambiguous: false };
   }
   if (typeof raw !== "string") return { value: null, changed: false, ambiguous: false, note: "Not a number or string" };
-  let s = raw.trim();
+  let s = normalizeDigits(raw.trim());
   if (!s) return { value: null, changed: false, ambiguous: false, note: "Empty" };
   let negative = false;
   if (/^\(.*\)$/.test(s)) {
     negative = true;
     s = s.slice(1, -1);
   }
-  s = s.replace(/[A-Za-z]{2,4}/g, " ").replace(/[€$£¥₹₣]/g, " ").replace(/\s|\u00a0|'/g, "");
+  s = s
+    .replace(/[A-Za-z]{2,4}/g, " ")
+    .replace(/[\u0600-\u06FF]+/g, " ")
+    .replace(/[€$£¥₹₣]/g, " ")
+    .replace(/\s|\u00a0|'/g, "");
   if (/-$/.test(s)) {
     negative = true;
     s = s.replace(/-$/, "");
@@ -85,6 +105,12 @@ const MONTHS: Record<string, number> = {
   oct: 10, october: 10, oktober: 10, octobre: 10, octubre: 10,
   nov: 11, november: 11, novembre: 11, noviembre: 11,
   dec: 12, december: 12, dezember: 12, décembre: 12, diciembre: 12,
+  // Arabic month names (Algerian and Mashriq variants)
+  "جانفي": 1, "يناير": 1, "فيفري": 2, "فبراير": 2, "مارس": 3,
+  "أفريل": 4, "افريل": 4, "إبريل": 4, "ابريل": 4, "أبريل": 4,
+  "ماي": 5, "مايو": 5, "جوان": 6, "يونيو": 6,
+  "جويلية": 7, "يوليو": 7, "أوت": 8, "اوت": 8, "أغسطس": 8, "اغسطس": 8,
+  "سبتمبر": 9, "أكتوبر": 10, "اكتوبر": 10, "نوفمبر": 11, "ديسمبر": 12,
 };
 
 function iso(y: number, m: number, d: number): string | null {
@@ -105,9 +131,9 @@ function expandYear(y: number): number {
  */
 export function parseDateValue(raw: unknown): NormalizeResult<string> {
   if (typeof raw !== "string") return { value: null, changed: false, ambiguous: false, note: "Not a string" };
-  const s = raw.trim();
+  const s = normalizeDigits(raw.trim());
   if (!s) return { value: null, changed: false, ambiguous: false, note: "Empty" };
-  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
+  let m = /^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$/.exec(s);
   if (m) {
     const v = iso(Number(m[1]), Number(m[2]), Number(m[3]));
     return { value: v, changed: v !== s, ambiguous: false, note: v ? undefined : "Invalid calendar date" };
@@ -128,15 +154,15 @@ export function parseDateValue(raw: unknown): NormalizeResult<string> {
     const v = iso(y, mo, d);
     return { value: v, changed: true, ambiguous: false, note: v ? undefined : "Invalid calendar date" };
   }
-  m = /^(\d{1,2})\.?\s+([A-Za-zÀ-ÿ]+)\.?\s+(\d{4})$/.exec(s);
+  m = /^(\d{1,2})\.?\s+([\p{L}]+)\.?\s+(\d{4})$/u.exec(s);
   if (m) {
-    const month = MONTHS[m[2].toLowerCase().replace(/\.$/, "")];
+    const month = MONTHS[stripArabicDiacritics(m[2]).toLowerCase().replace(/\.$/, "")];
     const v = month ? iso(Number(m[3]), month, Number(m[1])) : null;
     return { value: v, changed: true, ambiguous: !month, note: month ? undefined : "Unknown month name" };
   }
-  m = /^([A-Za-zÀ-ÿ]+)\.?\s+(\d{1,2}),?\s+(\d{4})$/.exec(s);
+  m = /^([\p{L}]+)\.?\s+(\d{1,2}),?\s+(\d{4})$/u.exec(s);
   if (m) {
-    const month = MONTHS[m[1].toLowerCase().replace(/\.$/, "")];
+    const month = MONTHS[stripArabicDiacritics(m[1]).toLowerCase().replace(/\.$/, "")];
     const v = month ? iso(Number(m[3]), month, Number(m[2])) : null;
     return { value: v, changed: true, ambiguous: !month, note: month ? undefined : "Unknown month name" };
   }
@@ -147,6 +173,14 @@ export function normalizeCurrencyValue(raw: unknown): NormalizeResult<string> {
   if (typeof raw !== "string") return { value: null, changed: false, ambiguous: false, note: "Not a string" };
   const s = raw.trim();
   if (!s) return { value: null, changed: false, ambiguous: false };
+  const compact = stripArabicDiacritics(s).replace(/\s+/g, " ").toLowerCase();
+  const aliases: Record<string, string> = {
+    "da": "DZD", "dzd": "DZD", "دج": "DZD", "د.ج": "DZD", "دينار": "DZD", "دينار جزائري": "DZD",
+    "dinar": "DZD", "dinars algeriens": "DZD", "dinars algériens": "DZD",
+    "dh": "MAD", "درهم": "MAD", "mad": "MAD",
+    "dt": "TND", "دينار تونسي": "TND", "tnd": "TND",
+  };
+  if (aliases[compact]) return { value: aliases[compact], changed: compact !== s.toLowerCase(), ambiguous: false };
   for (const [sym, code] of Object.entries(CURRENCY_SYMBOLS)) {
     if (s.includes(sym)) return { value: code, changed: s !== code, ambiguous: false };
   }

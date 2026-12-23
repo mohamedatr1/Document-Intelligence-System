@@ -5,16 +5,17 @@ import { parseAmount } from "./normalize";
 export type LineMatch = { line: TextLine; page: PageText; valueText: string; matched: string };
 export type TextColumn = { text: string; spans: TextSpan[]; bbox: NormalizedBox };
 
-const MONEY_TOKEN = /(?:\d{1,3}(?:[ .,'\u00a0]\d{3})+|\d+)(?:[.,]\d{1,2})?/g;
+const MONEY_TOKEN_SOURCE = "(?:[0-9\\u0660-\\u0669\\u06F0-\\u06F9]{1,3}(?:[ .,'\\u00a0\\u066C\\u066B][0-9\\u0660-\\u0669\\u06F0-\\u06F9]{3})+|[0-9\\u0660-\\u0669\\u06F0-\\u06F9]+)(?:[.,\\u066B][0-9\\u0660-\\u0669\\u06F0-\\u06F9]{1,2})?";
+const MONEY_TOKEN = new RegExp(MONEY_TOKEN_SOURCE, "g");
 
 export function moneyTokens(text: string): { raw: string; index: number }[] {
   const out: { raw: string; index: number }[] = [];
-  const re = new RegExp(MONEY_TOKEN.source, "g");
+  const re = new RegExp(MONEY_TOKEN_SOURCE, "g");
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
     const after = text.slice(m.index + m[0].length).trimStart();
-    if (after.startsWith("%")) continue;
-    if (!/\d/.test(m[0])) continue;
+    if (after.startsWith("%") || after.startsWith("\u066A")) continue;
+    if (!/[0-9\u0660-\u0669\u06F0-\u06F9]/.test(m[0])) continue;
     out.push({ raw: m[0].trim(), index: m.index });
   }
   return out;
@@ -61,15 +62,44 @@ function makeColumn(spans: TextSpan[]): TextColumn {
   return { text: text.trim(), spans, bbox };
 }
 
-function labelPattern(labels: readonly string[]): RegExp {
-  return new RegExp(`^(?:${labels.join("|")})(?![\\w])\\s*(?:[:#\\-–]\\s*)?(.*)$`, "i");
+function labelPattern(labels: readonly string[], anywhere = false): RegExp {
+  const start = anywhere ? "(?<![\\p{L}\\p{N}])" : "^";
+  return new RegExp(`${start}(?:${labels.join("|")})(?![\\p{L}\\p{N}])\\s*(?:[:：\\-#–]\\s*)?(.*)$`, "iu");
 }
 
 function cleanValue(v: string): string {
-  return v.replace(/^[:\-–\s]+/, "").trim();
+  return v.replace(/^[:：\-–\s]+/, "").trim();
 }
 
-const LABEL_WORDS = /^(supplier|vendor|seller|buyer|purchaser|customer|client|bill\s*to|billed\s*to|invoice\s*(?:no|number|date)|facture\s*(?:n[°o]?|num[eé]ro|number)|due\s*date|payment\s*due|payment\s*terms|date|datum|total|subtotal|sub\s*total|total\s*h\.?t\.?|montant\s*h\.?t\.?|total\s*t\.?t\.?c\.?|tax|vat|tva|mwst|currency|description|d[ée]signation|designation|qty|qte|quantity|quantit[ée]|unit\s*price|prix\s*unit(?:aire)?|amount|montant|po\s*(?:no|number)|order\s*date|delivery\s*date|terms|reference|page|merchant|receipt\s*(?:no|number)|payment\s*method|buyer|party\s*[ab]|effective\s*date|expiry\s*date|governing\s*law|contract\s*value|applicant|organization|organisation|registration\s*(?:id|date)|form\s*(?:no|number)|facturer\s*[àa]|envoyer\s*[àa])\s*[:#]?\s*$/i;
+/** Template placeholders such as [الرقم], [date] or [nom ou raison sociale]. */
+export function isPlaceholderValue(value: string): boolean {
+  const text = value.trim();
+  if (!text) return true;
+  if (/^\[[^\]]*\]$/s.test(text)) return true;
+  if (/^\[[^\]]*\](?:\s*[,;/|-]?\s*\[[^\]]*\])*$/s.test(text)) return true;
+  if (/^[_\-–—.…\s]+$/.test(text)) return true;
+  return false;
+}
+
+/** Stop an inline value before a following field label on the same line ("123 Date : ..."). */
+export function truncateAtNextLabel(value: string): string {
+  const next = /\s+[\p{L}][\p{L}\p{M}\s.'’()°/\\-]{0,60}[:：]\s*/u.exec(value);
+  if (next && next.index > 0) return value.slice(0, next.index).trim();
+  return value.trim();
+}
+
+function prepareValue(raw: string, opts: { extractColon?: boolean } = {}): string {
+  let value = cleanValue(raw);
+  if (opts.extractColon) {
+    const match = /^[^:：]{2,160}[:：]\s*(.+)$/u.exec(value);
+    if (match) value = match[1].trim();
+  }
+  value = cleanValue(value);
+  value = truncateAtNextLabel(value);
+  return value.replace(/\s+/g, " ").trim();
+}
+
+const LABEL_WORDS = /^(supplier|vendor|seller|buyer|purchaser|customer|client|bill\s*to|billed\s*to|invoice\s*(?:no|number|date)|facture\s*(?:n[°o]?|num[eé]ro|number)|n[°o]|due\s*date|payment\s*due|payment\s*terms|date|datum|total|subtotal|sub\s*total|total\s*h\.?t\.?|montant\s*h\.?t\.?|total\s*t\.?t\.?c\.?|tax|vat|tva|mwst|currency|description|d[ée]signation(?:\s*\([^)]*\))?|designation|qty|qte|quantity|quantit[ée]|unit\s*price|prix\s*unit(?:aire)?(?:\s*(?:ht|ttc))?(?:\s*\([^)]*\))?|prix\s*unitaire[^:：]*|amount|montant(?:\s*(?:ht|ttc|dû|total))?(?:\s*\([^)]*\))?|montant\s*(?:ht|ttc|dû)[^:：]*|po\s*(?:no|number)|order\s*date|delivery\s*date|terms|reference|page|merchant|receipt\s*(?:no|number)|payment\s*method|buyer|party\s*[ab]|effective\s*date|expiry\s*date|governing\s*law|contract\s*value|applicant|organization|organisation|registration\s*(?:id|date)|form\s*(?:no|number)|facturer\s*[àa]|envoyer\s*[àa]|acheteur|fournisseur|vendeur|nom\s+ou\s+raison\s+sociale|raison\s+sociale|nom\s+et\s+pr[ée]noms?|d[ée]nomination|المشتري|المورّد|المورد|البائع|الأصل|الطرف\s+الأول|الطرف\s+الثاني|الكمية|السعر(?:\s+الإجمالي)?|المبلغ(?:\s+دون[^:：]*)?|التاريخ|الرقم|التسمية(?:\s*\([^)]*\))?|سعر\s+الوحدة[^:：]*|المبلغ\s+دون\s+الرسوم[^:：]*|تسمية\s+السلع[^:：]*|سعر\s+الوحدة[^:：]*)\s*[:#：]?\s*$/iu;
 
 export function looksLikeFieldLabel(text: string): boolean {
   return LABEL_WORDS.test(text.trim());
@@ -87,14 +117,22 @@ function pickNextLineColumn(next: TextLine, labelCenter: number): TextColumn | n
   return bestDist <= 0.2 && !looksLikeFieldLabel(best.text) ? best : null;
 }
 
-
 export function findLabeledValue(
   pages: PageText[],
   labels: readonly string[],
-  opts: { allowNextLine?: boolean; maxValueLength?: number } = {},
+  opts: { allowNextLine?: boolean; maxValueLength?: number; minValueLength?: number } = {},
 ): LineMatch | null {
   const pattern = labelPattern(labels);
+  const anywherePattern = labelPattern(labels, true);
   const max = opts.maxValueLength ?? 200;
+  const min = opts.minValueLength ?? 2;
+
+  const bounded = (value: string): string | null => {
+    const cleaned = value.trim();
+    if (!cleaned || cleaned.length < min || isPlaceholderValue(cleaned)) return null;
+    return cleaned.length > max ? cleaned.slice(0, max).trim() : cleaned;
+  };
+
   for (const page of pages) {
     for (let li = 0; li < page.lines.length; li++) {
       const line = page.lines[li];
@@ -102,9 +140,12 @@ export function findLabeledValue(
       for (let ci = 0; ci < cols.length; ci++) {
         const m = pattern.exec(cols[ci].text);
         if (!m) continue;
-        let value = cleanValue(m[1] ?? "");
+        const inlineRaw = cleanValue(m[1] ?? "");
+        let value = "";
         let valueLine = line;
-        if (!value) {
+        if (inlineRaw) {
+          value = prepareValue(inlineRaw);
+        } else {
           const labelCenter = cols[ci].bbox.x + cols[ci].bbox.w / 2;
           let nextCol: TextColumn | null = null;
           for (let k = ci + 1; k < cols.length; k++) {
@@ -115,22 +156,40 @@ export function findLabeledValue(
             break;
           }
           if (nextCol) {
-            value = nextCol.text;
+            value = prepareValue(nextCol.text);
           } else if (opts.allowNextLine !== false) {
             const next = page.lines[li + 1];
             if (next) {
               const candidate = pickNextLineColumn(next, labelCenter);
               if (candidate) {
-                value = candidate.text;
+                value = prepareValue(candidate.text, { extractColon: true });
                 valueLine = next;
               }
             }
           }
         }
-        if (!value) continue;
-        const bounded = value.length > max ? value.slice(0, max).trim() : value;
-        return { line: valueLine, page, valueText: bounded, matched: line.text };
+        const result = bounded(value);
+        if (!result) continue;
+        return { line: valueLine, page, valueText: result, matched: line.text };
       }
+    }
+  }
+
+  // Multi-field paragraphs: "N° d'ordre : 123 Date : 15/01/2026" or
+  // "الرقم: 123 التاريخ: 2026-01-15". Apply only to single-column lines.
+  for (const page of pages) {
+    for (const line of page.lines) {
+      const cols = lineColumns(line);
+      if (cols.length !== 1) continue;
+      if (/^\s*\[/.test(line.text) || line.text.length > 180) continue;
+      const m = anywherePattern.exec(line.text);
+      if (!m) continue;
+      const raw = cleanValue(m[1] ?? "");
+      if (!raw) continue;
+      const value = prepareValue(raw);
+      const result = bounded(value);
+      if (!result) continue;
+      return { line, page, valueText: result, matched: line.text };
     }
   }
   return null;
@@ -143,6 +202,22 @@ export function findValueNearLabel(
   opts: { allowNextLine?: boolean } = {},
 ): LineMatch | null {
   const pattern = labelPattern(labels);
+  const anywherePattern = labelPattern(labels, true);
+
+  const tryCandidates = (
+    page: PageText,
+    line: TextLine,
+    candidates: { text: string; line: TextLine; extractColon?: boolean }[],
+  ): LineMatch | null => {
+    for (const cand of candidates) {
+      const prepared = prepareValue(cand.text, { extractColon: cand.extractColon });
+      if (!prepared || isPlaceholderValue(prepared)) continue;
+      const extracted = extractor(prepared);
+      if (extracted) return { line: cand.line, page, valueText: extracted, matched: line.text };
+    }
+    return null;
+  };
+
   for (const page of pages) {
     for (let li = 0; li < page.lines.length; li++) {
       const line = page.lines[li];
@@ -150,7 +225,7 @@ export function findValueNearLabel(
       for (let ci = 0; ci < cols.length; ci++) {
         const m = pattern.exec(cols[ci].text);
         if (!m) continue;
-        const candidates: { text: string; line: TextLine }[] = [];
+        const candidates: { text: string; line: TextLine; extractColon?: boolean }[] = [];
         const labelCenter = cols[ci].bbox.x + cols[ci].bbox.w / 2;
         const inline = cleanValue(m[1] ?? "");
         if (inline) candidates.push({ text: inline, line });
@@ -161,16 +236,39 @@ export function findValueNearLabel(
         const next = page.lines[li + 1];
         if (opts.allowNextLine !== false && next) {
           const candidate = pickNextLineColumn(next, labelCenter);
-          if (candidate) candidates.push({ text: candidate.text, line: next });
+          if (candidate) candidates.push({ text: candidate.text, line: next, extractColon: true });
         }
-        for (const cand of candidates) {
-          const extracted = extractor(cand.text);
-          if (extracted) return { line: cand.line, page, valueText: extracted, matched: line.text };
+        const hit = tryCandidates(page, line, candidates);
+        if (hit) return hit;
+      }
+      // Inline date labels in multi-field single-column paragraphs.
+      if (cols.length === 1 && !/^\s*\[/.test(line.text) && line.text.length <= 180) {
+        const m = anywherePattern.exec(line.text);
+        if (m) {
+          const raw = cleanValue(m[1] ?? "");
+          if (raw) {
+            const hit = tryCandidates(page, line, [{ text: raw, line }]);
+            if (hit) return hit;
+          }
         }
       }
     }
   }
   return null;
+}
+
+export function hasLabelInPages(pages: PageText[], labels: readonly string[]): boolean {
+  const pattern = labelPattern(labels);
+  const anywherePattern = labelPattern(labels, true);
+  for (const page of pages) {
+    for (const line of page.lines) {
+      for (const col of lineColumns(line)) {
+        if (pattern.test(col.text)) return true;
+      }
+      if (lineColumns(line).length === 1 && anywherePattern.test(line.text)) return true;
+    }
+  }
+  return false;
 }
 
 export function companyNameFromTop(pages: PageText[]): LineMatch | null {
@@ -181,7 +279,8 @@ export function companyNameFromTop(pages: PageText[]): LineMatch | null {
     const first = lineColumns(line)[0]?.text ?? "";
     const text = first.trim();
     if (text.length < 3 || text.length > 90) continue;
-    if (/^(invoice|receipt|rechnung|facture|purchase order|tax invoice)\b/i.test(text)) continue;
+    if (isPlaceholderValue(text)) continue;
+    if (/^(invoice|receipt|rechnung|facture|purchase order|tax invoice|bon de commande)\b/i.test(text)) continue;
     if (suffixes.test(text)) {
       const truncated = text.replace(/\s{2,}.*$/, "").trim();
       return { line, page, valueText: truncated, matched: line.text };
@@ -200,24 +299,28 @@ export function issuerNameFromTop(pages: PageText[]): LineMatch | null {
     if (!col) continue;
     const text = col.text.trim();
     if (text.length < 3 || text.length > 90) continue;
+    if (isPlaceholderValue(text)) continue;
+    if (/[:：]|\[|\]/.test(text)) continue;
     if (/\d/.test(text)) continue;
-    if (/invoice|receipt|rechnung|facture|purchase order|statement|credit note|tax invoice|bill to|ship to/i.test(text)) continue;
+    if (/invoice|receipt|rechnung|facture|purchase order|statement|credit note|tax invoice|bill to|ship to|bon de commande|vendeur|acheteur|fournisseur|facturer|envoyer|adresse|address/i.test(text)) continue;
     if (looksLikeFieldLabel(text)) continue;
     if (/^(po box|street|road|avenue|tel|phone|email|www|unit|suite|floor)/i.test(text)) continue;
     if (/@|\b(?:com|net|org|co\.uk|de|fr|es)\b/i.test(text)) continue;
     const words = text.split(/\s+/);
-    if (words.length >= 2 && words.filter((w) => /^[A-ZÀ-Þ]/.test(w)).length >= 1) {
+    if (words.length >= 2 && (words.some((w) => /^[A-ZÀ-Þ]/.test(w)) || /[\u0600-\u06FF]/.test(text))) {
+      if (/[\u0600-\u06FF]/.test(text) && /^(?:الجمهورية|وزارة|المشتري|المورد|البائع|الفاتورة|سند طلب)/.test(text)) continue;
       return { line, page, valueText: text, matched: line.text };
     }
   }
   return null;
 }
 
-export function firstMeaningfulLine(pages: PageText[]): LineMatch | null {  for (const page of pages) {
+export function firstMeaningfulLine(pages: PageText[]): LineMatch | null {
+  for (const page of pages) {
     for (const line of page.lines) {
       const first = lineColumns(line)[0]?.text ?? "";
       const t = collapseWhitespace(first);
-      if (t.length >= 3 && /[A-Za-zÀ-ÿ]/.test(t)) {
+      if (t.length >= 3 && !isPlaceholderValue(t) && /\p{L}/u.test(t)) {
         return { line, page, valueText: t, matched: line.text };
       }
     }
@@ -236,6 +339,7 @@ export function detectLanguageHints(text: string): string[] {
   if (/\b(facture|total ttc|montant|échéance)\b/i.test(text)) hints.push("fr");
   if (/\b(factura|importe total|vencimiento)\b/i.test(text)) hints.push("es");
   if (/\b(invoice|subtotal|total)\b/i.test(text)) hints.push("en");
+  if (/[\u0600-\u06FF]/.test(text)) hints.push("ar");
   return hints;
 }
 

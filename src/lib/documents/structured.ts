@@ -62,7 +62,9 @@ function paginateTextLines(rawLines: string[], source: "pdf_text" | "tabular"): 
 
 type LineSpec = {
   text: string;
-  /** Column index for spreadsheet cells; -1 marks a metadata line spanning the full width. */
+  /** Column count for synthetic per-cell geometry when different from the page default. */
+  colCount?: number;
+  /** Column index for spreadsheet cells; -1 marks a full-width line. */
   spans: { text: string; relStart: number; relEnd: number; col: number; colSpan: number }[];
 };
 
@@ -80,11 +82,11 @@ function tableRowLineSpec(cells: (TableCellView | null)[], colCount: number): Li
     const colSpan = Math.max(1, Math.min(cell?.colSpan ?? 1, colCount - col));
     spans.push({ text: cellText, relStart, relEnd: text.length, col, colSpan });
   }
-  return text ? { text, spans } : null;
+  return text ? { text, colCount, spans } : null;
 }
 
 function metaLineSpec(text: string): LineSpec {
-  return { text, spans: [{ text, relStart: 0, relEnd: text.length, col: -1, colSpan: 1 }] };
+  return { text, colCount: 1, spans: [{ text, relStart: 0, relEnd: text.length, col: -1, colSpan: 1 }] };
 }
 
 function tableColumnBox(column: number, colSpan: number, colCount: number): { x: number; w: number } {
@@ -96,7 +98,13 @@ function tableColumnBox(column: number, colSpan: number, colCount: number): { x:
   return { x: TABLE_LEFT + column * stride, w: Math.max(0.001, spanWidth - gap) };
 }
 
-function buildTablePage(pageNo: number, specs: LineSpec[], colCount: number, table: TablePreview): PageText {
+function buildLinePage(
+  pageNo: number,
+  specs: LineSpec[],
+  colCount: number,
+  source: PageText["source"],
+  table?: TablePreview,
+): PageText {
   let pageText = "";
   const lines: TextLine[] = [];
   specs.forEach((spec, index) => {
@@ -104,8 +112,9 @@ function buildTablePage(pageNo: number, specs: LineSpec[], colCount: number, tab
     const lineStart = pageText.length;
     pageText += spec.text;
     const y = Math.min(0.94, 0.04 + index * 0.018);
+    const lineCols = spec.colCount ?? colCount;
     const spans: TextSpan[] = spec.spans.map((span) => {
-      const box = span.col >= 0 ? tableColumnBox(span.col, span.colSpan, colCount) : { x: TABLE_LEFT, w: TABLE_WIDTH };
+      const box = span.col >= 0 ? tableColumnBox(span.col, span.colSpan, lineCols) : { x: TABLE_LEFT, w: TABLE_WIDTH };
       return {
         text: span.text,
         start: lineStart + span.relStart,
@@ -121,7 +130,19 @@ function buildTablePage(pageNo: number, specs: LineSpec[], colCount: number, tab
       spans,
     });
   });
-  return { pageNo, width: PAGE_WIDTH, height: PAGE_HEIGHT, source: "tabular", text: pageText, lines, table };
+  return {
+    pageNo,
+    width: PAGE_WIDTH,
+    height: PAGE_HEIGHT,
+    source,
+    text: pageText,
+    lines,
+    ...(table ? { table } : {}),
+  };
+}
+
+function buildTablePage(pageNo: number, specs: LineSpec[], colCount: number, table: TablePreview): PageText {
+  return buildLinePage(pageNo, specs, colCount, "tabular", table);
 }
 
 function paginateTableRows(
@@ -172,6 +193,42 @@ function finish(pages: PageText[], opts: { warnings?: string[]; securityFlags?: 
   };
 }
 
+function docxTableLineSpec(cells: string[]): LineSpec | null {
+  const clean = cells.map((cell) => cell.replace(/\s+/g, " ").trim());
+  const text = clean.join(" | ");
+  if (!text.trim()) return null;
+  const spans: LineSpec["spans"] = [];
+  let position = 0;
+  for (let index = 0; index < clean.length; index++) {
+    if (index > 0) position += 3; // " | " separator
+    const cell = clean[index];
+    if (cell) spans.push({ text: cell, relStart: position, relEnd: position + cell.length, col: index, colSpan: 1 });
+    position += cell.length;
+  }
+  return { text, colCount: Math.max(1, clean.length), spans };
+}
+
+function buildDocxPages(lines: string[], lineCells: (string[] | null)[]): PageText[] {
+  const specs: LineSpec[] = [];
+  for (let index = 0; index < lines.length; index++) {
+    const cells = lineCells[index] ?? null;
+    if (cells) {
+      const spec = docxTableLineSpec(cells);
+      if (spec) specs.push(spec);
+      continue;
+    }
+    const text = lines[index].replace(/\r/g, "").replace(/[ \t]+/g, " ").trim();
+    if (!text) continue;
+    specs.push({ text, colCount: 1, spans: [{ text, relStart: 0, relEnd: text.length, col: -1, colSpan: 1 }] });
+  }
+  if (!specs.length) throw new DocumentInspectionError("DOCX contains no extractable text or tables");
+  const pages: PageText[] = [];
+  for (let offset = 0; offset < specs.length; offset += LINES_PER_PAGE) {
+    pages.push(buildLinePage(pages.length + 1, specs.slice(offset, offset + LINES_PER_PAGE), 1, "pdf_text"));
+  }
+  return pages;
+}
+
 async function inspectDocx(bytes: Buffer): Promise<InspectedDocument> {
   let extracted;
   try {
@@ -180,7 +237,7 @@ async function inspectDocx(bytes: Buffer): Promise<InspectedDocument> {
     if (err instanceof DocumentInspectionError) throw err;
     throw new DocumentInspectionError((err as Error).message || "DOCX could not be parsed");
   }
-  const pages = paginateTextLines(extracted.lines, "pdf_text");
+  const pages = buildDocxPages(extracted.lines, extracted.lineCells);
   return finish(pages, { warnings: extracted.warnings, securityFlags: extracted.securityFlags });
 }
 

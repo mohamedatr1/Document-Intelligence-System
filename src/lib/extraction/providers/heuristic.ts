@@ -1,24 +1,26 @@
 import type { PageText, TextLine } from "../../documents/layout";
 import type { ExtractionInput, ExtractionProposal, ExtractionProvider, FieldProposal, EvidenceProposal } from "../types";
-import { companyNameFromTop, findLabeledValue, findValueNearLabel, firstMeaningfulLine, issuerNameFromTop, lastAmount, lineColumns, moneyTokens, textContainsAny, type LineMatch } from "../text-utils";
+import { companyNameFromTop, findLabeledValue, findValueNearLabel, firstMeaningfulLine, hasLabelInPages, isPlaceholderValue, issuerNameFromTop, lastAmount, lineColumns, moneyTokens, textContainsAny, truncateAtNextLabel, type LineMatch } from "../text-utils";
 import { parseAmount, parseDateValue } from "../normalize";
 
+const AR = (word: string): string => word.replace(/[\u0621-\u064A]/g, (ch) => `${ch}[\\u064B-\\u065F\\u0670]*`);
+
 const LABELS = {
-  invoice_number: ["invoice\\s*(?:no\\.?|number|nr\\.?|#)", "invoice\\s*#", "rechnungs?\\s*(?:nummer|nr\\.?|no\\.?)", "facture\\s*(?:n[°o]?|num[eé]ro|number)", "factura\\s*(?:n[°o]?|n[uú]mero)", "beleg\\s*nr\\.?", "reference\\s*(?:no\\.?|number)"],
-  supplier: ["supplier", "vendor", "seller", "from", "issued by", "aussteller", "lieferant", "fournisseur", "proveedor", "rechnungssteller", "vendeur", "émetteur", "emetteur"],
-  customer: ["bill\\s*to", "billed\\s*to", "customer", "client", "invoice\\s*to", "sold\\s*to", "rechnungsempfänger", "rechnungsempfaenger", "destinataire", "cliente", "kunde", "facturer\\s*[àa]", "factur[ée]\\s*[àa]"],
-  issue_date: ["invoice\\s*date", "issue\\s*date", "date\\s*of\\s*issue", "date", "datum", "rechnungsdatum", "date\\s*de\\s*facture", "fecha\\s*de\\s*emisión", "fecha"],
-  due_date: ["payment\\s*due", "due\\s*date", "due", "fällig(?:keitsdatum)?", "faellig(?:keitsdatum)?", "échéance", "echeance", "date\\s*d'échéance", "fecha\\s*de\\s*vencimiento", "vencimiento"],
-  subtotal: ["sub\\s*total", "subtotal", "net\\s*(?:amount|total)", "nettobetrag", "netto", "zwischensumme", "sous-total", "base\\s*imponible", "total\\s*h\\.?t\\.?", "montant\\s*h\\.?t\\.?", "total\\s*hors\\s*taxe"],
-  tax: ["sales\\s*tax", "tax\\s*amount", "vat\\s*(?:amount)?", "tax", "mwst\\.?", "ust\\.?", "tva", "iva", "gst", "montant\\s*tva"],
-  total: ["grand\\s*total", "total\\s*(?:amount|due|incl\\.?\\s*vat|ttc)?", "amount\\s*due", "balance\\s*due", "gesamtbetrag", "summe", "total\\s*ttc", "montant\\s*total", "importe\\s*total", "total\\s*a\\s*payer"],
-  payment_terms: ["payment\\s*terms", "terms\\s*of\\s*payment", "zahlungsbedingungen", "conditions\\s*de\\s*paiement", "condiciones\\s*de\\s*pago", "payment\\s*due\\s*within"],
-  receipt_number: ["receipt\\s*(?:no\\.?|number|#)", "transaction\\s*(?:no\\.?|id|#)", "beleg\\s*nr\\.?", "bon\\s*n[°o]?"],
-  merchant: ["merchant", "store", "shop", "vendor", "geschäft", "magasin", "tienda"],
-  payment_method: ["payment\\s*method", "paid\\s*(?:by|with)", "card", "zahlungsart", "mode\\s*de\\s*paiement", "método\\s*de\\s*pago"],
-  po_number: ["purchase\\s*order\\s*(?:no\\.?|number|#)", "po\\s*(?:no\\.?|number|#)", "bestell(?:nummer|nr\\.?)", "bon\\s*de\\s*commande\\s*n[°o]?", "order\\s*(?:no\\.?|number)"],
-  buyer: ["buyer", "purchaser", "ordered\\s*by", "bill\\s*to", "customer", "käufer", "acheteur", "comprador"],
-  order_date: ["order\\s*date", "date\\s*of\\s*order", "bestelldatum", "date\\s*de\\s*commande", "fecha\\s*del\\s*pedido"],
+  invoice_number: ["invoice\\s*(?:no\\.?|number|nr\\.?|#)", "invoice\\s*#", "rechnungs?\\s*(?:nummer|nr\\.?|no\\.?)", "facture\\s*(?:n[°o]?|num[eé]ro|number)", "n[°o]\\s*d['’]ordre", "num[ée]ro\\s*(?:de\\s*)?facture", "factura\\s*(?:n[°o]?|n[uú]mero)", "beleg\\s*nr\\.?", "reference\\s*(?:no\\.?|number)", AR("رقم الفاتورة"), AR("رقم التسلسل")],
+  supplier: ["supplier", "vendor", "seller", "from", "issued by", "aussteller", "lieferant", "fournisseur", "proveedor", "rechnungssteller", "vendeur", "émetteur", "emetteur", AR("المورد"), AR("البائع")],
+  customer: ["bill\\s*to", "billed\\s*to", "customer", "client", "invoice\\s*to", "sold\\s*to", "rechnungsempfänger", "rechnungsempfaenger", "destinataire", "cliente", "kunde", "facturer\\s*[àa]", "factur[ée]\\s*[àa]\\s*[:：]", "acheteur", AR("المشتري")],
+  issue_date: ["date\\s*d['’][ée]tablissement", "invoice\\s*date", "issue\\s*date", "date\\s*of\\s*issue", "date", "datum", "rechnungsdatum", "date\\s*de\\s*facture", "fecha\\s*de\\s*emisión", "fecha", AR("تاريخ التحرير"), AR("تاريخ الفاتورة"), AR("التاريخ")],
+  due_date: ["payment\\s*due", "due\\s*date", "due", "fällig(?:keitsdatum)?", "faellig(?:keitsdatum)?", "échéance", "echeance", "date\\s*de\\s*r[èe]glement", "fecha\\s*de\\s*vencimiento", "vencimiento", AR("تاريخ التسديد"), AR("تاريخ الدفع"), AR("أجل الدفع"), AR("الاستحقاق")],
+  subtotal: ["sub\\s*total", "subtotal", "net\\s*(?:amount|total)", "nettobetrag", "netto", "zwischensumme", "sous-total", "base\\s*imponible", "total\\s*h\\.?t\\.?", "total\\s*hors\\s*taxes?", "prix\\s*total\\s*hors\\s*taxes?", "montant\\s*h\\.?t\\.?", AR("المجموع دون احتساب الرسوم"), AR("السعر الإجمالي دون احتساب الرسوم")],
+  tax: ["sales\\s*tax", "tax\\s*amount", "vat\\s*(?:amount)?", "tax", "mwst\\.?", "ust\\.?", "tva", "iva", "gst", "montant\\s*tva", AR("الرسم على القيمة المضافة")],
+  total: ["grand\\s*total", "total\\s*toutes\\s*taxes\\s*comprises?", "prix\\s*total\\s*toutes\\s*taxes\\s*comprises?", "total\\s*(?:amount|due|incl\\.?\\s*vat|ttc)?", "amount\\s*due", "balance\\s*due", "gesamtbetrag", "summe", "total\\s*ttc", "montant\\s*total", "montant\\s*ttc", "total\\s*g[ée]n[ée]ral", AR("المجموع مع احتساب كل الرسوم"), AR("السعر الإجمالي مع احتساب كل الرسوم"), AR("المجموع الكلي"), AR("المبلغ الإجمالي"), AR("المجموع"), AR("السعر الإجمالي")],
+  payment_terms: ["payment\\s*terms", "terms\\s*of\\s*payment", "zahlungsbedingungen", "conditions\\s*de\\s*paiement", "condiciones\\s*de\\s*pago", "payment\\s*due\\s*within", AR("شروط الدفع"), AR("طريقة الدفع")],
+  receipt_number: ["receipt\\s*(?:no\\.?|number|#)", "transaction\\s*(?:no\\.?|id|#)", "beleg\\s*nr\\.?", "bon\\s*n[°o]?", AR("رقم الإيصال")],
+  merchant: ["merchant", "store", "shop", "vendor", "geschäft", "magasin", "tienda", AR("التاجر"), AR("المتجر")],
+  payment_method: ["payment\\s*method", "paid\\s*(?:by|with)", "card", "zahlungsart", "mode\\s*de\\s*paiement", "método\\s*de\\s*pago", AR("طريقة الدفع"), AR("وسيلة الدفع")],
+  po_number: ["purchase\\s*order\\s*(?:no\\.?|number|#)", "po\\s*(?:no\\.?|number|#)", "bestell(?:nummer|nr\\.?)", "bon\\s*de\\s*commande\\s*n[°o]?", "n[°o]\\s*(?:de\\s*)?commande", "n[°o]\\s*d['’]ordre", "n[°o](?!\\s*(?:du\\b|de\\s+la\\b|d['’]|fiscal|statistique|registre|commerce|siret|siren|nif|nis))", "order\\s*(?:no\\.?|number)", AR("رقم الطلب"), AR("رقم الشراء"), AR("الرقم")],
+  buyer: ["buyer", "purchaser", "ordered\\s*by", "bill\\s*to", "customer", "käufer", "acheteur", "comprador", AR("المشتري"), AR("الجهة المشترية")],
+  order_date: ["order\\s*date", "date\\s*of\\s*order", "bestelldatum", "date\\s*de\\s*commande", "date\\s*de\\s*la\\s*commande", "date", "fecha\\s*del\\s*pedido", AR("تاريخ الطلب"), AR("تاريخ الطلبية"), AR("تاريخ الشراء"), AR("التاريخ")],
   contract_title: ["title", "contract\\s*title", "agreement\\s*title", "bezeichnung"],
   party_a: ["party\\s*a", "between", "first\\s*party", "vertragspartei\\s*a"],
   party_b: ["party\\s*b", "and", "second\\s*party", "vertragspartei\\s*b"],
@@ -38,7 +40,11 @@ const LABELS = {
   summary: ["summary", "subject", "purpose", "betreff"],
 } as const;
 
-const DATE_LIKE = /\b(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{1,2}\.?\s+[A-Za-zÀ-ÿ]{3,9}\.?\s+\d{4}|[A-Za-zÀ-ÿ]{3,9}\s+\d{1,2},?\s+\d{4})\b/;
+const DIGIT_CLASS = "[0-9\\u0660-\\u0669\\u06F0-\\u06F9]";
+const DATE_LIKE = new RegExp(
+  `(?<![${DIGIT_CLASS.slice(1, -1)}])(${DIGIT_CLASS}{4}-${DIGIT_CLASS}{1,2}-${DIGIT_CLASS}{1,2}|${DIGIT_CLASS}{1,2}[./]${DIGIT_CLASS}{1,2}[./]${DIGIT_CLASS}{2,4}|${DIGIT_CLASS}{1,2}\\.?\\s+[\\p{L}]{3,12}\\.?\\s+${DIGIT_CLASS}{4}|[\\p{L}]{3,12}\\s+${DIGIT_CLASS}{1,2},?\\s+${DIGIT_CLASS}{4})(?![${DIGIT_CLASS.slice(1, -1)}])`,
+  "u",
+);
 
 function dateFromText(value: string): string | null {
   const m = DATE_LIKE.exec(value);
@@ -65,7 +71,7 @@ function amountProposal(
   opts: { requireLabel?: boolean } = {},
 ): FieldProposal | null {
   const candidates: { match: LineMatch; value: number; raw: string; score: number }[] = [];
-  const pattern = new RegExp(`^(?:${labels.join("|")})(?![\\w])\\s*(?:[:#\\-–]\\s*)?(.*)$`, "i");
+  const pattern = new RegExp(`^(?:${labels.join("|")})(?![\\p{L}\\p{N}])\\s*(?:[:：#\\-–]\\s*)?(.*)$`, "iu");
   for (const page of pages) {
     for (let li = 0; li < page.lines.length; li++) {
       const line = page.lines[li];
@@ -77,7 +83,7 @@ function amountProposal(
         const inline = (m[1] ?? "").trim();
         if (inline) valueSources.push({ text: inline, line });
         for (let k = ci + 1; k < Math.min(cols.length, ci + 3); k++) valueSources.push({ text: cols[k].text, line });
-        if (!valueSources.length) {
+        if (!valueSources.length && cols.length === 1) {
           const next = page.lines[li + 1];
           if (next) for (const c of lineColumns(next)) valueSources.push({ text: c.text, line: next });
         }
@@ -85,8 +91,8 @@ function amountProposal(
           const amount = lastAmount(source.text);
           if (!amount) continue;
           const label = cols[ci].text.toLowerCase();
-          const totalBoost = /^(grand\s*total|gesamtbetrag|total\s*ttc|amount\s*due|total\s*due)/i.test(label) ? 3 : 0;
-          const negative = /sub\s*total|zwischensumme|netto|sous-total/i.test(label) ? -1 : 0;
+          const totalBoost = /^(grand\s*total|gesamtbetrag|total\s*ttc|amount\s*due|total\s*due|total\s*toutes\s*taxes|total\s*avec\s*taxes|total\s*g[ée]n[ée]ral|المجموع\s*مع|السعر\s*الإجمالي\s*مع|المجموع\s*الكلي|المبلغ\s*الإجمالي|المجموع\s*كامل)/iu.test(label) ? 3 : 0;
+          const negative = /sub\s*total|zwischensumme|netto|sous-total|hors\s*taxes?|hors\s*taxe|total\s*ht|prix\s*total\s*hors|دون\s*احتساب|دون\s*الرسوم|قبل\s*الرسوم/iu.test(label) ? -1 : 0;
           candidates.push({
             match: { line: source.line, page, valueText: amount.raw, matched: line.text },
             value: amount.value,
@@ -120,8 +126,9 @@ function textProposal(
   const match = findLabeledValue(pages, [...labels], { allowNextLine: true });
   const chosen = match ?? fallback?.();
   if (!chosen) return null;
-  let value = chosen.valueText.replace(/^[:\-–\s]+/, "").trim();
-  if (!value || value.length < 2) return null;
+  let value = chosen.valueText.replace(/^[:：\-–\s]+/, "").trim();
+  value = truncateAtNextLabel(value).replace(/\s+/g, " ").trim();
+  if (!value || value.length < 2 || isPlaceholderValue(value)) return null;
   value = value.slice(0, 160);
   return {
     path,
@@ -154,35 +161,40 @@ function dateProposal(
   return null;
 }
 
-type ColumnAnchors = { desc: number; qty: number | null; unit: number | null; amount: number | null };
+type ColumnAnchors = { desc: number; qty: number | null; unit: number | null; amount: number | null; ignored: number[] };
 
 const center = (c: { bbox: { x: number; w: number } }) => c.bbox.x + c.bbox.w / 2;
 
 function anchorColumns(header: TextLine): ColumnAnchors | null {
   const cols = lineColumns(header);
   const joined = header.text.toLowerCase();
-  const descPattern = /description|item|article|product|leistung|libellé|d[ée]signation|designation|prestation|descripción/;
+  const descPattern = /description|item|article|product|leistung|libell[ée]|d[ée]signation|designation|prestation|descripción|تسمية|التسمية|السلعة|الخدمة|الوصف/iu;
   if (!descPattern.test(joined)) return null;
   let desc: number | null = null;
   let qty: number | null = null;
   let unit: number | null = null;
   let amount: number | null = null;
+  const ignored: number[] = [];
   for (const col of cols) {
     const t = col.text.toLowerCase();
-    if (desc === null && descPattern.test(t)) desc = center(col);
-    else if (qty === null && /qty|quantity|menge|quantit[ée]?|cantidad|\bqte\b|\bqt[ée]\b/.test(t)) qty = center(col);
-    else if (unit === null && /unit|price|prix|preis|precio/.test(t)) unit = center(col);
-    else if (amount === null && /amount|total|betrag|montant|importe/.test(t)) amount = center(col);
+    let matched = false;
+    if (desc === null && descPattern.test(t)) { desc = center(col); matched = true; }
+    else if (qty === null && /qty|quantity|menge|quantit[ée]?|cantidad|\bqte\b|\bqt[ée]\b|الكمية|كمية/iu.test(t)) { qty = center(col); matched = true; }
+    else if (unit === null && /unit|price|prix|preis|precio|سعر\s*الوحدة|سعر/iu.test(t)) { unit = center(col); matched = true; }
+    else if (amount === null && /amount|total|betrag|montant|importe|المبلغ|مجموع/iu.test(t)) { amount = center(col); matched = true; }
+    if (!matched) ignored.push(center(col));
   }
   if (desc === null) return null;
   if (qty === null && unit === null && amount === null) return null;
-  return { desc, qty, unit, amount };
+  return { desc, qty, unit, amount, ignored };
 }
 
 function rowCells(line: TextLine, anchors: ColumnAnchors): { desc: string; qty: string; unit: string; amount: string } {
   const buckets: { desc: string[]; qty: string[]; unit: string[]; amount: string[] } = { desc: [], qty: [], unit: [], amount: [] };
   for (const col of lineColumns(line)) {
     const cx = center(col);
+    // A leading row-number / index column is not a line-item value.
+    if (anchors.ignored.some((ignoredCenter) => Math.abs(cx - ignoredCenter) < 0.04)) continue;
     let best: keyof typeof buckets = "desc";
     let bestDist = Math.abs(cx - anchors.desc);
     for (const key of ["qty", "unit", "amount"] as const) {
@@ -201,7 +213,7 @@ function rowCells(line: TextLine, anchors: ColumnAnchors): { desc: string; qty: 
   };
 }
 
-const TABLE_STOP = /^(sub\s*total|subtotal|total|tax|vat|mwst|zwischensumme|summe|gesamtbetrag|sous-total|balance|amount\s*due|total\s*ttc)\b/i;
+const TABLE_STOP = /^(sub\s*total|subtotal|total|tax|vat|mwst|zwischensumme|summe|gesamtbetrag|sous-total|balance|amount\s*due|total\s*ttc|prix\s+total|montant\s+total|montant\s+ttc|remise|rabais|ristourne|frais\s+de\s+transport|autres\s+taxes|arr[êe]t[ée]e|date\s+de\s+r[èe]glement|mode\s+de\s+paiement|facture\s+r[ée]capitulative|المجموع|التخفيض|الرسم|السعر\s*الإجمالي|المبلغ(?:\s*مع|\s*دون)?|أجل\s*التسليم|مكان\s*التسليم|مصاريف\s*النقل|شروط\s*الدفع|مدة\s*صلاحية|صالح\s*للطلب|قبول\s*الطلب|طريقة\s*الدفع|تاريخ\s*تسديد|للفاتورة|رأسمال|الختم|ملاحظة)(?![\p{L}\p{N}])/iu;
 
 function numericFromCell(cell: string): number | null {
   const tokens = moneyTokens(cell);
@@ -271,20 +283,37 @@ function parseLineItems(pages: PageText[]): FieldProposal[] {
   return out;
 }
 
+function countCurrencyToken(text: string, token: string): number {
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "gu");
+  return (text.match(re) ?? []).length;
+}
+
 function detectCurrency(pages: PageText[]): FieldProposal | null {
   const counts = new Map<string, { count: number; line: TextLine; page: PageText; raw: string }>();
   const codes = [
     "EUR", "USD", "GBP", "CHF", "CAD", "AUD", "JPY", "SEK", "NOK", "DKK", "PLN", "INR", "CNY",
     "DZD", "MAD", "TND", "EGP", "SAR", "AED", "QAR", "KWD", "BHD", "OMR", "JOD", "LBP", "LYD", "IQD",
   ];
+  const wordAliases: Record<string, string> = {
+    "DA": "DZD", "دج": "DZD", "د.ج": "DZD", "دينار": "DZD", "دينار جزائري": "DZD",
+    "DH": "MAD", "درهم": "MAD", "DT": "TND",
+  };
   const symbols: Record<string, string> = { "€": "EUR", "$": "USD", "£": "GBP", "¥": "JPY", "₹": "INR" };
   for (const page of pages) {
     for (const line of page.lines) {
       for (const code of codes) {
-        const re = new RegExp(`\\b${code}\\b`, "g");
-        const n = (line.text.match(re) ?? []).length;
+        const n = countCurrencyToken(line.text, code);
         if (n) {
           const cur = counts.get(code) ?? { count: 0, line, page, raw: code };
+          cur.count += n;
+          counts.set(code, cur);
+        }
+      }
+      for (const [alias, code] of Object.entries(wordAliases)) {
+        const n = countCurrencyToken(line.text, alias);
+        if (n) {
+          const cur = counts.get(code) ?? { count: 0, line, page, raw: alias };
           cur.count += n;
           counts.set(code, cur);
         }
@@ -303,7 +332,7 @@ function detectCurrency(pages: PageText[]): FieldProposal | null {
   const [code, info] = best;
   return {
     path: "currency",
-    value: info.raw === code ? code : info.raw,
+    value: code,
     evidence: evidenceFor({ line: info.line, page: info.page, valueText: info.raw }, info.raw),
     confidence: Math.min(0.9, 0.55 + info.count * 0.08),
   };
@@ -340,14 +369,15 @@ export const heuristicProvider: ExtractionProvider = {
 
     if (type === "invoice") {
       push(textProposal("invoice_number", pages, LABELS.invoice_number, 0.9));
-      // Spreadsheet forms are structured: never guess the issuer from an arbitrary top cell.
-      // If no supplier label exists, leave it missing so a human can fill it explicitly.
+      // Spreadsheet forms and labelled forms are structured: never guess the issuer from an
+      // arbitrary top cell. If no supplier label exists, leave it missing so a human can fill it.
+      const supplierFallbackAllowed = !isTabularSource && !hasLabelInPages(pages, LABELS.supplier);
       push(textProposal(
         "supplier_name",
         pages,
         LABELS.supplier,
         0.88,
-        isTabularSource ? undefined : () => issuerNameFromTop(pages) ?? companyNameFromTop(pages),
+        supplierFallbackAllowed ? () => issuerNameFromTop(pages) ?? companyNameFromTop(pages) : undefined,
       ));
       push(textProposal("customer_name", pages, LABELS.customer, 0.85));
       push(dateProposal("issue_date", pages, LABELS.issue_date, 0.88, true));
@@ -375,7 +405,14 @@ export const heuristicProvider: ExtractionProvider = {
       }));
     } else if (type === "purchase_order") {
       push(textProposal("po_number", pages, LABELS.po_number, 0.9));
-      push(textProposal("buyer_name", pages, LABELS.buyer, 0.82, () => issuerNameFromTop(pages) ?? companyNameFromTop(pages)));
+      const buyerFallbackAllowed = !isTabularSource && !hasLabelInPages(pages, LABELS.buyer);
+      push(textProposal(
+        "buyer_name",
+        pages,
+        LABELS.buyer,
+        0.82,
+        buyerFallbackAllowed ? () => issuerNameFromTop(pages) ?? companyNameFromTop(pages) : undefined,
+      ));
       push(textProposal("supplier_name", pages, LABELS.supplier, 0.8));
       push(dateProposal("order_date", pages, LABELS.order_date, 0.85, true));
       push(detectCurrency(pages));
@@ -383,8 +420,16 @@ export const heuristicProvider: ExtractionProvider = {
       for (const item of parseLineItems(pages)) fields.push(item);
     } else if (type === "contract") {
       push(textProposal("contract_title", pages, LABELS.contract_title, 0.7, () => {
+        for (const page of pages) {
+          for (const line of page.lines) {
+            const text = line.text.trim();
+            if (text.length >= 3 && text.length <= 160 && /cahier\s+des\s+charges|contrat|contract|agreement|convention|عقد|اتفاقية/i.test(text)) {
+              return { line, page, valueText: text };
+            }
+          }
+        }
         const first = firstMeaningfulLine(pages);
-        return first && /agreement|contract|vertrag|contrat/i.test(first.valueText) ? first : null;
+        return first && /agreement|contract|vertrag|contrat|cahier\s+des\s+charges|convention|عقد|اتفاقية/i.test(first.valueText) ? first : null;
       }));
       push(textProposal("party_a", pages, LABELS.party_a, 0.72));
       push(textProposal("party_b", pages, LABELS.party_b, 0.6));

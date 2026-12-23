@@ -1,6 +1,7 @@
 import type { NormalizedBox, PageText } from "../documents/layout";
 import { boxForRange, collapseWhitespace, locateSnippet, unionBoxes } from "../documents/layout";
 import type { EvidenceProposal, FieldProposal } from "../extraction/types";
+import { normalizeDigits } from "../extraction/normalize";
 
 export type AssociatedEvidence = {
   pageNo: number | null;
@@ -94,12 +95,12 @@ function containsNumberToken(text: string, variant: string): boolean {
 
 /** ISO currency codes and the symbols/abbreviations documents actually print. */
 const CURRENCY_ALIASES: Record<string, string[]> = {
-  DZD: ["DA", "DZD"],
+  DZD: ["DA", "DZD", "دج", "د.ج", "دينار", "دينار جزائري", "dinars algériens"],
   EUR: ["€", "EUR"],
   USD: ["$", "USD", "US$"],
   GBP: ["£", "GBP"],
-  MAD: ["MAD", "DH", "DHS"],
-  TND: ["TND", "DT"],
+  MAD: ["MAD", "DH", "DHS", "درهم"],
+  TND: ["TND", "DT", "دينار تونسي"],
   CHF: ["CHF"],
   CAD: ["CAD", "C$"],
   AUD: ["AUD", "A$"],
@@ -140,16 +141,17 @@ function tokensAppearInOrder(value: string, snippet: string): boolean {
 
 function valueAppearsIn(snippet: string, value: unknown): boolean {
   if (value === null || value === undefined) return false;
-  const text = collapseWhitespace(snippet).toLowerCase();
+  const text = collapseWhitespace(normalizeDigits(snippet)).toLowerCase();
   if (typeof value === "string") {
-    const collapsed = collapseWhitespace(value).toLowerCase();
+    const normalizedValue = normalizeDigits(value);
+    const collapsed = collapseWhitespace(normalizedValue).toLowerCase();
     if (text.includes(collapsed)) return true;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-      return dateVariants(value).some((v) => containsToken(text, v));
+    if (/^\d{4}-\d{2}-\d{2}$/.test(normalizedValue)) {
+      return dateVariants(normalizedValue).some((v) => containsToken(text, v));
     }
-    const aliases = CURRENCY_ALIASES[value.trim().toUpperCase()];
+    const aliases = CURRENCY_ALIASES[normalizedValue.trim().toUpperCase()];
     if (aliases?.some((alias) => containsWord(text, alias))) return true;
-    return tokensAppearInOrder(value, text);
+    return tokensAppearInOrder(normalizedValue, text);
   }
   if (typeof value === "number") {
     return numberVariants(value).some((v) => containsNumberToken(text, v));

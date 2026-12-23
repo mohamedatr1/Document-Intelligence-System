@@ -369,7 +369,7 @@ describe("DOCX, XLSX and CSV support", () => {
       "SELECT rule_code, message FROM validation_results WHERE pipeline_run_id = ? AND passed = 0",
       result.pipelineRunId,
     );
-    expect(failedIssues.map((v) => v.rule_code).sort()).toEqual(["DOC-EVID-003", "DOC-REQ-001"]);
+    expect(failedIssues.map((v) => v.rule_code)).toEqual(["DOC-REQ-001"]);
 
     const reviewer = await userFor("reviewer@northwind.test");
     await applyFieldDecision({
