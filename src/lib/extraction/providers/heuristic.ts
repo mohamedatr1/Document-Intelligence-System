@@ -504,10 +504,10 @@ function contractClauses(pages: PageText[]): FieldProposal[] {
         if (articleRe.test(t)) break;
         if (/^(?:annexe|fait\s+[àa]|lu\s+et\s+approuv|vu\s*:)/i.test(t)) break;
         picked.push(next);
-        if (picked.map((l) => l.text.trim()).join(" ").length > 380) break;
+        if (picked.map((l) => l.text.trim()).join(" ").length > 1500) break;
       }
       if (picked.length) {
-        const content = picked.map((l) => l.text.trim()).join(" ").replace(/\s+/g, " ").slice(0, 360).trim();
+        const content = picked.map((l) => l.text.trim()).join(" ").replace(/\s+/g, " ").slice(0, 1600).trim();
         if (content.length >= 8) {
           out.push({
             path: `clauses[${idx}].content`,

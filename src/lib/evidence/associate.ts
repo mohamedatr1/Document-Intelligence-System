@@ -19,7 +19,7 @@ export type AssociationResult = {
   warnings: string[];
 };
 
-const MAX_SNIPPET = 400;
+const MAX_SNIPPET = 2000;
 
 function valueLooksGarbled(value: unknown): boolean {
   if (typeof value !== "string") return false;
