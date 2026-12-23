@@ -46,6 +46,24 @@ The pipeline was also exercised offline with real downloaded documents and real 
   manual entry; discount columns are not extracted so line-math warnings can appear on discounted
   rows; and duplicate line items can appear when a single PDF contains multiple sample invoices.
 
+## Production verification (23 Dec 2026, `documents.mbattari.com`)
+
+A temporary QA workspace was created on production, used for a 23-file batch (official Algerian
+templates, filled Arabic/French DOCX files, downloaded real-world PDFs/XLSX/CSV and scanned
+images), and then deleted through the workspace-deletion API (`orgRemaining=0`).
+
+- Arabic and French filled DOCX documents extracted cleanly with zero failed validations and
+  were approved end to end; approval snapshots were HMAC-signed (`signaturePresent=true`).
+- Direct PNG OCR on production with `eng+fra+ara`: bilingual passport page `ocr` confidence 78
+  with 660 Arabic characters; Arabic official journal page confidence 71 with 671 Arabic
+  characters. The W3C image-only PDF OCR'd at confidence 94 and extracted its title.
+- Real digital PDFs produced accurate parties, numbers, dates and line items (including the
+  Texas DMV PO's 4 × $3,000 = $12,000 line); blank templates left required fields as explicit
+  placeholders instead of fabricating values.
+- `w3c-dummy.pdf` and `calibre-demo.docx` with category override `generic` classified as
+  `generic@1` with supported fields; `ms-financial-sample.xlsx` (18 pages) and
+  `country-codes.csv` (7 pages) classified as `tabular` with zero failed validations.
+
 ## Limitations and validation with real client scans
 
 Real-world quality depends on scan resolution, blur, skew, stamps, handwriting, tables,
