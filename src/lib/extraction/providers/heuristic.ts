@@ -476,6 +476,53 @@ function detectCurrency(pages: PageText[]): FieldProposal | null {
   };
 }
 
+function contractClauses(pages: PageText[]): FieldProposal[] {
+  const out: FieldProposal[] = [];
+  const articleRe = /^(Article\s+(?:\d+(?:er)?|[IVXLC]+|premier))\b\s*[:\-–.]?\s*(.*)$/i;
+  let idx = 0;
+  for (const page of pages) {
+    for (let i = 0; i < page.lines.length; i++) {
+      const line = page.lines[i];
+      const text = line.text.trim();
+      if (line.bbox.y > 0.9 || /page\s+\d+\s*$/i.test(text)) continue;
+      const match = articleRe.exec(text);
+      if (!match) continue;
+      const heading = text.slice(0, 200);
+      const pageNo = page.pageNo;
+      out.push({
+        path: `clauses[${idx}].heading`,
+        value: heading,
+        evidence: evidenceFor({ line, page, valueText: heading }, heading),
+        confidence: 0.86,
+      });
+      const picked: TextLine[] = [];
+      for (let j = i + 1; j < page.lines.length; j++) {
+        const next = page.lines[j];
+        const t = next.text.trim();
+        if (!t) continue;
+        if (next.bbox.y > 0.9 || /page\s+\d+\s*$/i.test(t)) break;
+        if (articleRe.test(t)) break;
+        if (/^(?:annexe|fait\s+[àa]|lu\s+et\s+approuv|vu\s*:)/i.test(t)) break;
+        picked.push(next);
+        if (picked.map((l) => l.text.trim()).join(" ").length > 380) break;
+      }
+      if (picked.length) {
+        const content = picked.map((l) => l.text.trim()).join(" ").replace(/\s+/g, " ").slice(0, 360).trim();
+        if (content.length >= 8) {
+          out.push({
+            path: `clauses[${idx}].content`,
+            value: content,
+            evidence: { snippet: content, pageNo, focusText: content, method: "rule" },
+            confidence: 0.84,
+          });
+        }
+      }
+      idx += 1;
+    }
+  }
+  return out;
+}
+
 function requiredPathsPresent() {
   return new Set<string>();
 }
@@ -680,6 +727,7 @@ export const heuristicProvider: ExtractionProvider = {
       push(textProposal("governing_law", pages, LABELS.governing_law, 0.8));
       push(amountProposal("contract_value", pages, LABELS.contract_value, 0.8));
       push(detectCurrency(pages));
+      for (const clause of contractClauses(pages)) fields.push(clause);
     } else if (type === "registration_form") {
       push(textProposal("form_number", pages, LABELS.form_number, 0.8));
       push(textProposal("applicant_name", pages, LABELS.applicant_name, 0.85));

@@ -107,6 +107,17 @@ const contractFields: FieldDef[] = [
   { key: "party_a_tax_id", label: "Tax ID", type: "string", required: false, description: "Tax identifier (NIF, VAT, etc.)." },
   { key: "party_a_phone", label: "Phone", type: "string", required: false, description: "Phone number of the first party." },
   { key: "party_a_email", label: "Email", type: "string", required: false, description: "Email address of the first party." },
+  {
+    key: "clauses",
+    label: "Clauses",
+    type: "object_list",
+    required: false,
+    description: "Contract articles / clauses with heading and body text from every page.",
+    itemFields: [
+      { key: "heading", label: "Heading", type: "string", required: false, description: "Article or clause heading." },
+      { key: "content", label: "Content", type: "string", required: false, description: "Article or clause body text." },
+    ],
+  },
   { key: "effective_date", label: "Effective date", type: "date", required: false, description: "Start date (ISO 8601)." },
   { key: "expiry_date", label: "Expiry date", type: "date", required: false, description: "End date (ISO 8601)." },
   { key: "governing_law", label: "Governing law", type: "string", required: false, description: "Jurisdiction governing the contract." },
@@ -225,11 +236,12 @@ export function requiredFieldKeys(schema: DocSchema): string[] {
 
 export function fieldLabel(schema: DocSchema | undefined, path: string): string {
   if (!schema) return path;
-  const lineItem = /^line_items\[(\d+)\]\.(.+)$/.exec(path);
-  if (lineItem) {
-    const def = schema.fields.find((f) => f.key === "line_items");
-    const item = def?.itemFields?.find((f) => f.key === lineItem[2]);
-    return `Item ${Number(lineItem[1]) + 1} · ${item?.label ?? lineItem[2]}`;
+  const item = /^([a-z_]+)\[(\d+)\]\.(.+)$/.exec(path);
+  if (item) {
+    const def = schema.fields.find((f) => f.key === item[1] && f.type === "object_list");
+    const field = def?.itemFields?.find((f) => f.key === item[3]);
+    if (item[1] === "line_items") return `Item ${Number(item[2]) + 1} · ${field?.label ?? item[3]}`;
+    return `${def?.label ?? item[1]} ${Number(item[2]) + 1} · ${field?.label ?? item[3]}`;
   }
   const def = schema.fields.find((f) => f.key === path);
   return def?.label ?? path;
@@ -237,9 +249,9 @@ export function fieldLabel(schema: DocSchema | undefined, path: string): string 
 
 export function fieldDefFor(schema: DocSchema | undefined, path: string): FieldDef | undefined {
   if (!schema) return undefined;
-  const lineItem = /^line_items\[(\d+)\]\.(.+)$/.exec(path);
-  if (lineItem) {
-    return schema.fields.find((f) => f.key === "line_items")?.itemFields?.find((f) => f.key === lineItem[2]);
+  const item = /^([a-z_]+)\[(\d+)\]\.(.+)$/.exec(path);
+  if (item) {
+    return schema.fields.find((f) => f.key === item[1] && f.type === "object_list")?.itemFields?.find((f) => f.key === item[3]);
   }
   return schema.fields.find((f) => f.key === path);
 }

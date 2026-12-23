@@ -33,17 +33,20 @@ export type ExtractionPersistResult = {
   diagnostics: Record<string, unknown>;
 };
 
-function groupKeyFor(path: string): string | null {
-  const m = /^(line_items)\[(\d+)\]/.exec(path);
-  return m ? `${m[1]}[${m[2]}]` : null;
+function groupPath(path: string): { group: string; index: number; key: string } | null {
+  const m = /^([a-z_]+)\[(\d+)\]\.([a-zA-Z0-9_]+)$/.exec(path);
+  return m ? { group: m[1], index: Number(m[2]), key: m[3] } : null;
 }
 
-const LINE_ITEM_PATH = /^line_items\[(\d+)\]\.(description|quantity|unit_price|discount|discount_percent|amount)$/;
+function groupKeyFor(path: string): string | null {
+  const parsed = groupPath(path);
+  return parsed ? `${parsed.group}[${parsed.index}]` : null;
+}
 
 function defForPath(schema: DocSchema, path: string): FieldDef | undefined {
-  const item = LINE_ITEM_PATH.exec(path);
-  if (item) {
-    return schema.fields.find((f) => f.key === "line_items")?.itemFields?.find((f) => f.key === item[2]);
+  const parsed = groupPath(path);
+  if (parsed) {
+    return schema.fields.find((f) => f.key === parsed.group && f.type === "object_list")?.itemFields?.find((f) => f.key === parsed.key);
   }
   return schema.fields.find((f) => f.key === path);
 }
@@ -122,7 +125,7 @@ export function buildNormalizedFields(
   const structuralIssues: string[] = [];
   const seen = new Set<string>();
   const values: Record<string, unknown> = {};
-  const lineItems: Record<number, Record<string, unknown>> = {};
+  const groupedItems: Record<string, Record<number, Record<string, unknown>>> = {};
 
   for (const proposal of proposals) {
     const def = defForPath(schema, proposal.path);
@@ -163,22 +166,24 @@ export function buildNormalizedFields(
     });
 
     if (normalized.normalized !== null) {
-      const item = LINE_ITEM_PATH.exec(proposal.path);
+      const item = groupPath(proposal.path);
       if (item) {
-        const idx = Number(item[1]);
-        lineItems[idx] = lineItems[idx] ?? {};
-        lineItems[idx][item[2]] = normalized.normalized;
+        groupedItems[item.group] = groupedItems[item.group] ?? {};
+        groupedItems[item.group][item.index] = groupedItems[item.group][item.index] ?? {};
+        groupedItems[item.group][item.index][item.key] = normalized.normalized;
       } else {
         values[proposal.path] = normalized.normalized;
       }
     }
   }
 
-  const orderedItems = Object.keys(lineItems)
-    .map(Number)
-    .sort((a, b) => a - b)
-    .map((idx) => lineItems[idx]);
-  if (orderedItems.length) values.line_items = orderedItems;
+  for (const [group, byIndex] of Object.entries(groupedItems)) {
+    const orderedItems = Object.keys(byIndex)
+      .map(Number)
+      .sort((a, b) => a - b)
+      .map((idx) => byIndex[idx]);
+    if (orderedItems.length) values[group] = orderedItems;
+  }
 
   // Defence in depth: re-validate the assembled payload against the declared JSON shape.
   const parsed = zodForSchema(schema).safeParse(values);

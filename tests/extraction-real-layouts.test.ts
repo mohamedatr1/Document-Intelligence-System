@@ -271,5 +271,8 @@ describe("real-document extraction hardening", () => {
     expect(values.get("party_a")).toBe("SARL VIANDES ALGER");
     expect(values.get("party_a_address")).toBe("12 rue des Frères, Alger");
     expect(values.get("party_a_tax_id")).toBe("123456789");
+    expect(values.get("clauses[0].heading")).toBe("Article 1 : Objet du cahier des charges");
+    expect(String(values.get("clauses[0].content"))).toContain("conditions sanitaires");
+    expect(values.get("clauses[1].heading")).toBe("Article 2 : Conditions sanitaires d’importation");
   });
 });
