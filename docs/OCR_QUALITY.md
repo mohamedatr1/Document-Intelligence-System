@@ -43,8 +43,8 @@ The pipeline was also exercised offline with real downloaded documents and real 
   not a statistically valid benchmark.
 - Limits still require per-client validation: scanned Arabic/French OCR quality varies with
   resolution, skew, stamps, handwriting and thermal print; ambiguous slash dates are left for
-  manual entry; discount columns are not extracted so line-math warnings can appear on discounted
-  rows; and duplicate line items can appear when a single PDF contains multiple sample invoices.
+  manual entry; and duplicate line items can appear when a single PDF contains multiple sample
+  invoices.
 
 ## Production verification (23 Dec 2026, `documents.mbattari.com`)
 
@@ -57,6 +57,8 @@ images), and then deleted through the workspace-deletion API (`orgRemaining=0`).
 - Direct PNG OCR on production with `eng+fra+ara`: bilingual passport page `ocr` confidence 78
   with 660 Arabic characters; Arabic official journal page confidence 71 with 671 Arabic
   characters. The W3C image-only PDF OCR'd at confidence 94 and extracted its title.
+- OCR preparation is deterministic and conservative: small images are upscaled and washed-out
+  scans get a contrast stretch; clean digital renders are passed through untouched.
 - Real digital PDFs produced accurate parties, numbers, dates and line items (including the
   Texas DMV PO's 4 × $3,000 = $12,000 line); blank templates left required fields as explicit
   placeholders instead of fabricating values.

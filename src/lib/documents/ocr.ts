@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { config } from "../config";
 import type { NormalizedBox, TextLine, TextSpan } from "./layout";
+import { preprocessOcrImage } from "./ocr-preprocess";
 
 type TesseractWorker = Awaited<ReturnType<typeof import("tesseract.js").createWorker>>;
 
@@ -89,9 +90,13 @@ export async function ocrImage(bytes: Buffer, opts: { width: number; height: num
   const run = async (): Promise<OcrPageResult> => {
     const started = Date.now();
     const worker = await getWorker();
+    const prepared = await preprocessOcrImage(bytes, opts.width, opts.height).catch(() => null);
+    const inputBytes = prepared?.png ?? bytes;
+    const inputWidth = prepared?.width ?? opts.width;
+    const inputHeight = prepared?.height ?? opts.height;
     try {
       const result = await withTimeout(
-        worker.recognize(bytes, {}, { text: true, blocks: true }),
+        worker.recognize(inputBytes, {}, { text: true, blocks: true }),
         opts.timeoutMs ?? 120_000,
         "OCR",
       );
@@ -115,7 +120,7 @@ export async function ocrImage(bytes: Buffer, opts: { width: number; height: num
         for (const w of words) {
           if (text.length) {
             const prev = spans[spans.length - 1];
-            const gapPx = prev ? Math.max(0, w.bbox.x0 - (prev.bbox.x + prev.bbox.w) * opts.width) : 0;
+            const gapPx = prev ? Math.max(0, w.bbox.x0 - (prev.bbox.x + prev.bbox.w) * inputWidth) : 0;
             if (gapPx > 0) text += " ";
           }
           const start = text.length;
@@ -125,10 +130,10 @@ export async function ocrImage(bytes: Buffer, opts: { width: number; height: num
             start,
             end: text.length,
             bbox: {
-              x: w.bbox.x0 / opts.width,
-              y: w.bbox.y0 / opts.height,
-              w: Math.max(0, (w.bbox.x1 - w.bbox.x0) / opts.width),
-              h: Math.max(0, (w.bbox.y1 - w.bbox.y0) / opts.height),
+              x: w.bbox.x0 / inputWidth,
+              y: w.bbox.y0 / inputHeight,
+              w: Math.max(0, (w.bbox.x1 - w.bbox.x0) / inputWidth),
+              h: Math.max(0, (w.bbox.y1 - w.bbox.y0) / inputHeight),
             },
             confidence: w.confidence,
           });
@@ -155,8 +160,8 @@ export async function ocrImage(bytes: Buffer, opts: { width: number; height: num
         text: pageText,
         confidence: data.confidence ?? 0,
         lines,
-        width: opts.width,
-        height: opts.height,
+        width: inputWidth,
+        height: inputHeight,
         durationMs: Date.now() - started,
       };
     } catch (err) {

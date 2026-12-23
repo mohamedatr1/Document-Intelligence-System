@@ -70,7 +70,7 @@ function childrenOf(node: OrderedNode, tag: string): OrderedNode[] {
 
 const SKIP_PARAGRAPH_TAGS = new Set([
   "pPr", "rPr", "proofErr", "bookmarkStart", "bookmarkEnd", "sectPr", "del", "delText",
-  "instrText", "drawing", "pict", "object", "commentReference", "footnoteReference", "endnoteReference",
+  "instrText", "object", "commentReference", "footnoteReference", "endnoteReference",
 ]);
 
 function orderedText(children: OrderedNode[], opts: { tableCell?: boolean } = {}): string {
@@ -161,45 +161,78 @@ export async function extractDocx(bytes: Buffer): Promise<DocxExtraction> {
     parseTagValue: false,
     trimValues: false,
   });
-  let parsed: OrderedNode[];
-  try {
-    parsed = parser.parse(rawXml) as OrderedNode[];
-  } catch (err) {
-    throw new OfficeParseError(`DOCX XML could not be parsed: ${(err as Error).message}`);
-  }
+  const parseXml = (xml: string, label: string): OrderedNode[] => {
+    try {
+      return parser.parse(xml) as OrderedNode[];
+    } catch (err) {
+      throw new OfficeParseError(`${label} XML could not be parsed: ${(err as Error).message}`);
+    }
+  };
+  const parsed = parseXml(rawXml, "DOCX");
   const documentNode = parsed.find((node) => tagOf(node) === "document");
   const bodyNode = documentNode ? childrenOf(documentNode, "document").find((node) => tagOf(node) === "body") : undefined;
   if (!bodyNode) throw new OfficeParseError("DOCX is missing the document body");
+
+  let tables = 0;
+  const extractContainer = (container: OrderedNode, containerTag: string): { lines: string[]; lineCells: (string[] | null)[] } => {
+    const outLines: string[] = [];
+    const outCells: (string[] | null)[] = [];
+    const visit = (children: OrderedNode[]) => {
+      for (const child of children) {
+        const tag = tagOf(child);
+        if (!tag) continue;
+        if (tag === "p") {
+          const text = docxParagraphText(child);
+          if (text) {
+            outLines.push(text);
+            outCells.push(null);
+          }
+        } else if (tag === "tbl") {
+          tables += 1;
+          const rows = docxTableRows(child);
+          for (const row of rows) {
+            outLines.push(row.join(" | "));
+            outCells.push(row);
+          }
+          if (rows.length) {
+            outLines.push("");
+            outCells.push(null);
+          }
+        } else if (tag === "sdt" || tag === "sdtContent") {
+          visit(childrenOf(child, tag));
+        }
+      }
+    };
+    visit(childrenOf(container, containerTag));
+    return { lines: outLines, lineCells: outCells };
+  };
+
+  const bodyData = extractContainer(bodyNode, "body");
   const lines: string[] = [];
   const lineCells: (string[] | null)[] = [];
-  let tables = 0;
-  const visitBody = (children: OrderedNode[]) => {
-    for (const child of children) {
-      const tag = tagOf(child);
-      if (!tag) continue;
-      if (tag === "p") {
-        const text = docxParagraphText(child);
-        if (text) {
-          lines.push(text);
-          lineCells.push(null);
-        }
-      } else if (tag === "tbl") {
-        tables += 1;
-        const rows = docxTableRows(child);
-        for (const row of rows) {
-          lines.push(row.join(" | "));
-          lineCells.push(row);
-        }
-        if (rows.length) {
-          lines.push("");
-          lineCells.push(null);
-        }
-      } else if (tag === "sdt" || tag === "sdtContent") {
-        visitBody(childrenOf(child, tag));
-      }
+  // Header entries come before the body; footer entries after it.
+  const ordered: { lines: string[]; lineCells: (string[] | null)[] }[] = [];
+  const readParts = async (pattern: RegExp) => {
+    for (const entry of Object.keys(zip.files).filter((name) => pattern.test(name)).sort()) {
+      const xml = await readEntryText(zip, entry);
+      if (!xml) continue;
+      const root = parseXml(xml, entry);
+      const rootNode = root.find((node) => tagOf(node) === "hdr" || tagOf(node) === "ftr");
+      if (!rootNode) continue;
+      const collected = extractContainer(rootNode, tagOf(rootNode) ?? "");
+      if (collected.lines.some((line) => line.trim())) ordered.push(collected);
     }
   };
-  visitBody(childrenOf(bodyNode, "body"));
+  await readParts(/^word\/header\d*\.xml$/);
+  ordered.push(bodyData);
+  await readParts(/^word\/footer\d*\.xml$/);
+  for (const part of ordered) {
+    for (let i = 0; i < part.lines.length; i++) {
+      if (!part.lines[i].trim()) continue;
+      lines.push(part.lines[i]);
+      lineCells.push(part.lineCells[i]);
+    }
+  }
   while (lines.length && lines[lines.length - 1] === "") {
     lines.pop();
     lineCells.pop();

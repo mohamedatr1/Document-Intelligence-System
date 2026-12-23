@@ -38,7 +38,7 @@ function groupKeyFor(path: string): string | null {
   return m ? `${m[1]}[${m[2]}]` : null;
 }
 
-const LINE_ITEM_PATH = /^line_items\[(\d+)\]\.(description|quantity|unit_price|amount)$/;
+const LINE_ITEM_PATH = /^line_items\[(\d+)\]\.(description|quantity|unit_price|discount|discount_percent|amount)$/;
 
 function defForPath(schema: DocSchema, path: string): FieldDef | undefined {
   const item = LINE_ITEM_PATH.exec(path);

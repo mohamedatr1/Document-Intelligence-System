@@ -170,6 +170,7 @@ export function evaluateRules(input: ValidationInput): ValidationIssue[] {
   if (schema?.documentType === "invoice") {
     const total = num(fields, "total_amount");
     const subtotal = num(fields, "subtotal");
+    const discount = num(fields, "discount_amount") ?? 0;
     const tax = num(fields, "tax_amount");
     const otherCharges = num(fields, "other_charges") ?? 0;
     const currency = str(fields, "currency");
@@ -180,15 +181,15 @@ export function evaluateRules(input: ValidationInput): ValidationIssue[] {
     if (total !== null && total <= 0) {
       issues.push({ ruleCode: "INV-TOTAL-001", severity: "error", fieldPath: "total_amount", message: "Invoice total must be greater than zero", passed: false });
     }
-    const expectedTotal = subtotal !== null && tax !== null ? subtotal + tax + otherCharges : null;
+    const expectedTotal = subtotal !== null && tax !== null ? subtotal - discount + tax + otherCharges : null;
     if (total !== null && expectedTotal !== null && !near(expectedTotal, total, 0.02)) {
       issues.push({
         ruleCode: "INV-TOTAL-002",
         severity: "error",
         fieldPath: "total_amount",
-        message: `Subtotal ${subtotal} + tax ${tax}${otherCharges ? ` + other charges ${otherCharges}` : ""} = ${expectedTotal.toFixed(2)} does not equal total ${total.toFixed(2)}`,
+        message: `Subtotal ${subtotal}${discount ? ` - discount ${discount}` : ""} + tax ${tax}${otherCharges ? ` + other charges ${otherCharges}` : ""} = ${expectedTotal.toFixed(2)} does not equal total ${total.toFixed(2)}`,
         passed: false,
-        details: { subtotal, tax, otherCharges, total },
+        details: { subtotal, discount, tax, otherCharges, total },
       });
     } else if (total !== null && subtotal !== null && tax === null) {
       issues.push({ ruleCode: "INV-TOTAL-003", severity: "warning", fieldPath: "tax_amount", message: "Tax amount missing; total cannot be reconciled", passed: false });
@@ -212,13 +213,21 @@ export function evaluateRules(input: ValidationInput): ValidationIssue[] {
       const idx = /\[(\d+)\]/.exec(line.path)?.[1];
       const qty = num(fields, `line_items[${idx}].quantity`);
       const unit = num(fields, `line_items[${idx}].unit_price`);
+      const lineDiscount = num(fields, `line_items[${idx}].discount`);
+      const lineDiscountPercent = num(fields, `line_items[${idx}].discount_percent`);
       const amount = line.normalizedValue as number;
-      if (qty !== null && unit !== null && typeof amount === "number" && !near(qty * unit, amount, 0.02)) {
+      let expected = qty !== null && unit !== null ? qty * unit : null;
+      if (expected !== null && lineDiscountPercent !== null) expected *= 1 - lineDiscountPercent / 100;
+      else if (expected !== null && lineDiscount !== null) expected -= lineDiscount;
+      if (expected !== null && typeof amount === "number" && !near(expected, amount, 0.02)) {
+        const discountNote = lineDiscountPercent !== null
+          ? ` (after ${lineDiscountPercent}% discount)`
+          : lineDiscount !== null ? ` (after discount ${lineDiscount})` : "";
         issues.push({
           ruleCode: "INV-LINE-001",
           severity: "warning",
           fieldPath: line.path,
-          message: `Line ${Number(idx) + 1}: ${qty} × ${unit} = ${(qty * unit).toFixed(2)} does not match amount ${amount.toFixed(2)}`,
+          message: `Line ${Number(idx) + 1}: ${qty} × ${unit}${discountNote} = ${expected.toFixed(2)} does not match amount ${amount.toFixed(2)}`,
           passed: false,
         });
       }
@@ -251,6 +260,27 @@ export function evaluateRules(input: ValidationInput): ValidationIssue[] {
         passed: false,
         details: input.duplicateInvoice,
       });
+    }
+  }
+
+  if (schema?.documentType === "purchase_order") {
+    const total = num(fields, "total_amount");
+    const subtotal = num(fields, "subtotal");
+    const discount = num(fields, "discount_amount") ?? 0;
+    const tax = num(fields, "tax_amount");
+    const otherCharges = num(fields, "other_charges") ?? 0;
+    if (total !== null && subtotal !== null && tax !== null) {
+      const expected = subtotal - discount + tax + otherCharges;
+      if (!near(expected, total, 0.02)) {
+        issues.push({
+          ruleCode: "PO-TOTAL-001",
+          severity: "error",
+          fieldPath: "total_amount",
+          message: `Subtotal ${subtotal}${discount ? ` - discount ${discount}` : ""} + tax ${tax}${otherCharges ? ` + other charges ${otherCharges}` : ""} = ${expected.toFixed(2)} does not equal total ${total.toFixed(2)}`,
+          passed: false,
+          details: { subtotal, discount, tax, otherCharges, total },
+        });
+      }
     }
   }
 

@@ -3,6 +3,8 @@ import type { PageText, TextLine, TextSpan } from "@/lib/documents/layout";
 import { heuristicProvider } from "@/lib/extraction/providers/heuristic";
 import { getSchema } from "@/lib/extraction/schemas";
 import { parseAmount } from "@/lib/extraction/normalize";
+import { buildNormalizedFields } from "@/lib/extraction/engine";
+import { evaluateRules, type FieldSnapshot } from "@/lib/validation/rules";
 
 type CellSpec = { text: string; x: number; w: number };
 type RowSpec = string | CellSpec[];
@@ -166,5 +168,86 @@ describe("real-document extraction hardening", () => {
     expect(parseAmount("4.0000").value).toBe(4);
     expect(parseAmount("$3,000.00000").value).toBe(3000);
     expect(parseAmount("1,234,567.8900").value).toBe(1234567.89);
+  });
+
+  it("does not steal the next labelled form field as the previous field's value", async () => {
+    const page = buildPage([
+      "Purchase Order",
+      [{ text: "PO Number:", x: 0.775, w: 0.05 }],
+      [
+        { text: "Date:", x: 0.775, w: 0.035 },
+        { text: "09/30/2016", x: 0.88, w: 0.073 },
+      ],
+    ]);
+    const schema = getSchema("purchase_order@1")!;
+    const proposal = await heuristicProvider.extract({ schema, documentType: "purchase_order", pages: [page], fileName: "po.pdf" });
+    const values = new Map(proposal.fields.map((f) => [f.path, f.value]));
+    expect(values.has("po_number")).toBe(false);
+    expect(values.get("order_date")).toBe("09/30/2016");
+  });
+
+  it("extracts French discounted line items and passes line math validation", async () => {
+    const page = buildPage([
+      "FACTURE",
+      "Total HT 1 450,00 €",
+      "TVA 20 % 290,00 €",
+      "Total TTC 1 740,00 €",
+      [
+        { text: "Désignation", x: 0.133, w: 0.091 },
+        { text: "Qté", x: 0.457, w: 0.025 },
+        { text: "Prix unitaire HT", x: 0.579, w: 0.115 },
+        { text: "Remise", x: 0.7, w: 0.055 },
+        { text: "Total HT", x: 0.882, w: 0.061 },
+      ],
+      [
+        { text: "Pose de carrelage", x: 0.133, w: 0.17 },
+        { text: "30 m²", x: 0.457, w: 0.04 },
+        { text: "50,00 €", x: 0.579, w: 0.055 },
+        { text: "10 %", x: 0.7, w: 0.03 },
+        { text: "1 350,00 €", x: 0.882, w: 0.077 },
+      ],
+    ]);
+    const schema = getSchema("invoice@1")!;
+    const proposal = await heuristicProvider.extract({ schema, documentType: "invoice", pages: [page], fileName: "facture.pdf" });
+    const values = new Map(proposal.fields.map((f) => [f.path, f.value]));
+    expect(values.get("line_items[0].discount_percent")).toBe(10);
+    expect(values.get("line_items[0].quantity")).toBe(30);
+    expect(values.get("line_items[0].unit_price")).toBe(50);
+    expect(values.get("line_items[0].amount")).toBe(1350);
+
+    const built = buildNormalizedFields(schema, proposal.fields, [page], false);
+    const snapshots: FieldSnapshot[] = built.fields.map((f) => ({
+      path: f.path, label: f.label, dataType: f.dataType, normalizedValue: f.normalizedValue,
+      evidenceStatus: f.association.status, validationStatus: f.validationStatus, method: f.method,
+      isRequired: f.isRequired, groupKey: f.groupKey,
+    }));
+    const failed = evaluateRules({
+      schema, fields: snapshots, pages: [page],
+      document: { id: "d", category: "invoice", categoryConfidence: 0.96 },
+      classificationAbstained: false, duplicateInvoice: null,
+    }).filter((i) => !i.passed);
+    expect(failed.some((i) => i.ruleCode === "INV-LINE-001")).toBe(false);
+  });
+
+  it("extracts purchase-order subtotal, tax, discount, terms and delivery date", async () => {
+    const { values } = await extract("purchase_order@1", [
+      "Purchase Order",
+      [
+        { text: "PO Number: PO-1", x: 0.06, w: 0.2 },
+        { text: "Date: 15/01/2026", x: 0.55, w: 0.2 },
+      ],
+      "Subtotal 5,000.00",
+      "Discount 500.00",
+      "Tax 950.00",
+      "Total 5,450.00",
+      "Payment Terms: Net 30",
+      "Delivery Date: 20/02/2026",
+    ]);
+    expect(values.get("subtotal")).toBe(5000);
+    expect(values.get("discount_amount")).toBe(500);
+    expect(values.get("tax_amount")).toBe(950);
+    expect(values.get("total_amount")).toBe(5450);
+    expect(values.get("payment_terms")).toBe("Net 30");
+    expect(values.get("delivery_date")).toBe("20/02/2026");
   });
 });

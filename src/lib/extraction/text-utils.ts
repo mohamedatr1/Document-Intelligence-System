@@ -149,21 +149,34 @@ export function looksLikeIdentifierValue(value: string): boolean {
   if (!text) return true;
   if (isPlaceholderValue(text)) return true;
   if (/^[\d\s.,#°/\\-]+$/.test(text)) return true;
+  if (/^\d{1,4}[./-]\d{1,2}[./-]\d{2,4}$/.test(text)) return true;
   if (/^[A-Z]{0,4}[-/]?\d{3,}$/i.test(text)) return true;
   if (/^(?:id|no\.?|number|n°|tel|phone|email|ref\.?)$/i.test(text)) return true;
   return false;
 }
 
-function pickNextLineColumn(next: TextLine, labelCenter: number): TextColumn | null {
-  const cols = lineColumns(next);
+function pickNextLineColumn(next: TextLine, label: { bbox: { x: number; w: number } }): TextColumn | null {
+  const all = lineColumns(next);
+  if (!all.length) return null;
+  const cols = all.filter((col) => !looksLikeFieldLabel(col.text) && !isPlaceholderValue(col.text.trim()));
   if (!cols.length) return null;
+  const left = label.bbox.x;
+  const right = label.bbox.x + label.bbox.w;
   let best = cols[0];
-  let bestDist = Math.abs(labelCenter - (best.bbox.x + best.bbox.w / 2));
-  for (const col of cols.slice(1)) {
-    const d = Math.abs(labelCenter - (col.bbox.x + col.bbox.w / 2));
+  let bestDist = Infinity;
+  for (const col of cols) {
+    const colRight = col.bbox.x + col.bbox.w;
+    const overlap = Math.min(right, colRight) - Math.max(left, col.bbox.x);
+    if (overlap > 0) return col;
+    const d = Math.abs((left + right) / 2 - (col.bbox.x + colRight) / 2);
     if (d < bestDist) { best = col; bestDist = d; }
   }
-  return bestDist <= 0.2 && !looksLikeFieldLabel(best.text) ? best : null;
+  // If the next line contains its own field labels and none of its value columns align with
+  // this label, it is a different form row (e.g. "PO Number:" followed by "Date: 09/30/2016").
+  const hasOwnLabels = cols.length < all.length;
+  if (hasOwnLabels) return null;
+  if (cols.length === 1) return cols[0];
+  return bestDist <= 0.25 ? best : null;
 }
 
 export function findLabeledValue(
@@ -193,10 +206,11 @@ export function findLabeledValue(
         const inlineRaw = cleanValue(m[1] ?? "");
         let value = "";
         let valueLine = line;
-        if (inlineRaw) {
+        if (inlineRaw && !/[:：]\s*$/.test(inlineRaw)) {
           value = prepareValue(inlineRaw);
         } else {
           const labelCenter = cols[ci].bbox.x + cols[ci].bbox.w / 2;
+          void labelCenter;
           let nextCol: TextColumn | null = null;
           for (let k = ci + 1; k < cols.length; k++) {
             // Another field label on the same row owns the values to its right; this label's
@@ -210,7 +224,7 @@ export function findLabeledValue(
           } else if (opts.allowNextLine !== false) {
             const next = page.lines[li + 1];
             if (next) {
-              const candidate = pickNextLineColumn(next, labelCenter);
+              const candidate = pickNextLineColumn(next, cols[ci]);
               if (candidate) {
                 value = prepareValue(candidate.text, { extractColon: true });
                 valueLine = next;
@@ -276,7 +290,6 @@ export function findValueNearLabel(
         const m = pattern.exec(cols[ci].text);
         if (!m) continue;
         const candidates: { text: string; line: TextLine; extractColon?: boolean }[] = [];
-        const labelCenter = cols[ci].bbox.x + cols[ci].bbox.w / 2;
         const inline = cleanValue(m[1] ?? "");
         if (inline) candidates.push({ text: inline, line });
         for (let k = ci + 1; k < cols.length; k++) {
@@ -285,7 +298,7 @@ export function findValueNearLabel(
         }
         const next = page.lines[li + 1];
         if (opts.allowNextLine !== false && next) {
-          const candidate = pickNextLineColumn(next, labelCenter);
+          const candidate = pickNextLineColumn(next, cols[ci]);
           if (candidate) candidates.push({ text: candidate.text, line: next, extractColon: true });
         }
         const hit = tryCandidates(page, line, candidates);
