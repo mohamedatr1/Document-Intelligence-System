@@ -201,6 +201,7 @@ export function findLabeledValue(
   for (const page of pages) {
     for (let li = 0; li < page.lines.length; li++) {
       const line = page.lines[li];
+      if (/^\s*(?:approved\s+by|authori[sz]ed\s+by|signed\s+by|signature\b|prepared\s+by|checked\s+by)\b/i.test(line.text)) continue;
       const cols = lineColumns(line);
       for (let ci = 0; ci < cols.length; ci++) {
         const m = pattern.exec(cols[ci].text);

@@ -134,7 +134,14 @@ function amountProposal(
 }
 
 function rejectPartyValue(value: string): boolean {
+  const text = value.trim();
+  if (/^(?:number|no\.?|id|code|ref\.?|tax|vat|nif|account|phone|fax|email|address)\b/i.test(text)) return true;
+  if (/^(?:taxable|approved|yes|no)$/i.test(text)) return true;
   return looksLikeIdentifierValue(value) || looksLikeInstructionOrLabel(value);
+}
+
+function billToParty(pages: PageText[]): LineMatch | null {
+  return findLabeledValue(pages, ["bill\\s*to"], { allowNextLine: true, rejectValue: rejectPartyValue });
 }
 
 function rejectIdentifierValue(value: string): boolean {
@@ -204,10 +211,10 @@ function anchorColumns(header: TextLine): ColumnAnchors | null {
   const strongDesc = /description|d[ée]signation|designation|libell[ée]|prestation|descripción|تسمية|التسمية|السلعة|الخدمة|الوصف|البيان|بيان/iu;
   const weakDesc = /item|article|product|leistung|produit|service|article|مادة|المادة|المنتج/iu;
   const qtyPattern = /qty|quantity|menge|quantit[ée]?|cantidad|qte(?![\p{L}\p{N}])|qt[ée](?![\p{L}\p{N}])|الكمية|كمية/iu;
-  const strongUnit = /unit\s*(?:price|cost|sale(?:\s+value)?|value)|prix\s*unit(?:aire)?|preis|precio|سعر\s*الوحدة/iu;
+  const strongUnit = /unit\s*(?:price|cost|sale(?:\s+value)?|value)|^price(?:\s*\([^)]*\))?$|prix\s*unit(?:aire)?|preis|precio|سعر\s*الوحدة/iu;
   const weakUnit = /unit|price|prix|preis|precio|سعر/iu;
   const discountPattern = /discount|remise|rabais|ristourne|r[ée]duction|تخفيض|خصم|اقتطاع/iu;
-  const amountPattern = /amount|extended\s*amt|amt(?![\p{L}\p{N}])|total|betrag|montant|importe|المبلغ|مجموع/iu;
+  const amountPattern = /amount|extended(?:\s*amt)?|amt(?![\p{L}\p{N}])|total|betrag|montant|importe|المبلغ|مجموع/iu;
 
   // Prefer individual header spans so merged-looking columns (e.g. "Line-Sch: Line Description:"
   // or "Class/Item: Quantity:") still anchor each field at its exact x position.
@@ -291,7 +298,8 @@ function rowCells(line: TextLine, anchors: ColumnAnchors): { desc: string; qty: 
       return acc === null || d < acc ? d : acc;
     }, null);
     if (nearestIgnored !== null && nearestIgnored < bestDist - 0.005) {
-      const descLike = best === "desc" && /\p{L}{3,}/u.test(text) && text.split(/\s+/).length >= 2;
+      const descLike = best === "desc" && /\p{L}{3,}/u.test(text)
+        && (text.split(/\s+/).length >= 2 || (!/\d/.test(text) && text.length >= 2));
       if (!descLike) continue;
     }
     buckets[best].push(text);
@@ -373,6 +381,28 @@ function pushItem(
   if (amount !== null) out.push({ path: `line_items[${idx}].amount`, value: amount, evidence: evidenceFor({ line, page, valueText: cells.amount }, cells.amount), confidence: confidence - 0.02 });
 }
 
+function mergeHeaderLines(a: TextLine, b: TextLine): TextLine {
+  const spans: TextLine["spans"] = [];
+  let text = "";
+  for (const span of [...a.spans, ...b.spans]) {
+    if (text) text += " ";
+    const start = text.length;
+    text += span.text;
+    spans.push({ ...span, start, end: text.length });
+  }
+  return {
+    ...a,
+    text: `${a.text} ${b.text}`,
+    spans,
+  };
+}
+
+function isSplitHeaderContinuation(a: TextLine, b: TextLine): boolean {
+  if (Math.abs(b.bbox.y - a.bbox.y) > 0.04) return false;
+  return /description|d[ée]signation|designation|libell[ée]|item|article|product|prestation/i.test(a.text)
+    && /qty|quantity|quantit[ée]|qt[ée]|price|prix|amount|montant|total/i.test(b.text);
+}
+
 function parseLineItems(pages: PageText[]): FieldProposal[] {
   const out: FieldProposal[] = [];
   const MAX_ITEMS = 40;
@@ -380,9 +410,17 @@ function parseLineItems(pages: PageText[]): FieldProposal[] {
   for (const page of pages) {
     for (let i = 0; i < page.lines.length; i++) {
       const headerLine = page.lines[i];
-      const anchors = anchorColumns(headerLine);
+      let anchors = anchorColumns(headerLine);
+      let headerIndex = i;
+      if (i + 1 < page.lines.length && isSplitHeaderContinuation(headerLine, page.lines[i + 1])) {
+        const mergedAnchors = anchorColumns(mergeHeaderLines(headerLine, page.lines[i + 1]));
+        if (mergedAnchors) {
+          anchors = mergedAnchors;
+          headerIndex = i + 1;
+        }
+      }
       if (!anchors) continue;
-      for (let j = i + 1; j < page.lines.length && out.length < MAX_ITEMS * 4; j++) {
+      for (let j = headerIndex + 1; j < page.lines.length && out.length < MAX_ITEMS * 4; j++) {
         const line = page.lines[j];
         const text = line.text.trim();
         if (!text) continue;
@@ -1081,13 +1119,13 @@ export const heuristicProvider: ExtractionProvider = {
       }));
     } else if (type === "purchase_order") {
       push(textProposal("po_number", pages, LABELS.po_number, 0.9, undefined, { rejectValue: rejectIdentifierValue }));
-      const buyerFallbackAllowed = !isTabularSource && !hasLabelInPages(pages, LABELS.buyer);
+      const buyerFallbackAllowed = !isTabularSource;
       push(textProposal(
         "buyer_name",
         pages,
         LABELS.buyer,
         0.82,
-        buyerFallbackAllowed ? () => titleAdjacentName(pages) : undefined,
+        buyerFallbackAllowed ? () => billToParty(pages) ?? titleAdjacentName(pages) : undefined,
         { rejectValue: rejectPartyValue },
       ));
       push(textProposal("supplier_name", pages, LABELS.supplier, 0.8, undefined, { rejectValue: rejectPartyValue }));
