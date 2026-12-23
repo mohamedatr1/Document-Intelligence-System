@@ -1,4 +1,4 @@
-export type OverrideCategory = "invoice" | "receipt" | "purchase_order" | "contract" | "registration_form" | "official_journal" | "generic";
+export type OverrideCategory = "invoice" | "receipt" | "purchase_order" | "contract" | "registration_form" | "official_journal" | "tender_notice" | "generic";
 
 export const OVERRIDE_CATEGORIES: { value: OverrideCategory; label: string }[] = [
   { value: "invoice", label: "Invoice" },
@@ -7,6 +7,7 @@ export const OVERRIDE_CATEGORIES: { value: OverrideCategory; label: string }[] =
   { value: "contract", label: "Contract" },
   { value: "registration_form", label: "Registration form" },
   { value: "official_journal", label: "Official journal" },
+  { value: "tender_notice", label: "Tender notice" },
   { value: "generic", label: "General document" },
 ];
 

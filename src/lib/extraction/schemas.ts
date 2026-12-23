@@ -150,6 +150,31 @@ const officialJournalFields: FieldDef[] = [
   },
 ];
 
+const tenderFields: FieldDef[] = [
+  { key: "title", label: "Title", type: "string", required: false, description: "Tender / consultation notice title." },
+  { key: "notice_number", label: "Notice number", type: "string", required: false, description: "Consultation, tender or notice reference number." },
+  { key: "issuing_authority", label: "Issuing authority", type: "string", required: false, description: "Organisation issuing the tender notice." },
+  { key: "object", label: "Object", type: "string", required: false, description: "Subject / purpose of the consultation." },
+  { key: "location", label: "Location", type: "string", required: false, description: "Place where the works or services are to be performed." },
+  { key: "eligibility", label: "Eligibility", type: "string", required: false, description: "Eligibility conditions for bidders." },
+  { key: "withdrawal_location", label: "Withdrawal location", type: "string", required: false, description: "Where the tender documents / cahier des charges can be collected." },
+  { key: "contact_phone", label: "Contact phone", type: "string", required: false, description: "Contact telephone number." },
+  { key: "tax_id", label: "Tax ID", type: "string", required: false, description: "Tax identification number (NIF / IF)." },
+  { key: "publication_date", label: "Publication date", type: "date", required: false, description: "Publication date (ISO 8601)." },
+  { key: "submission_deadline", label: "Submission deadline", type: "date", required: false, description: "Bid submission deadline (ISO 8601)." },
+  {
+    key: "clauses",
+    label: "Sections",
+    type: "object_list",
+    required: false,
+    description: "Tender notice sections and requirements.",
+    itemFields: [
+      { key: "heading", label: "Heading", type: "string", required: false, description: "Section heading." },
+      { key: "content", label: "Content", type: "string", required: false, description: "Section body text." },
+    ],
+  },
+];
+
 const genericFields: FieldDef[] = [
   { key: "title", label: "Title", type: "string", required: false, description: "Document title." },
   { key: "reference", label: "Reference", type: "string", required: false, description: "Document reference number." },
@@ -165,6 +190,7 @@ export const SCHEMAS: DocSchema[] = [
   { key: "contract@1", version: 1, documentType: "contract", label: "Contract", fields: contractFields },
   { key: "registration_form@1", version: 1, documentType: "registration_form", label: "Registration form", fields: registrationFields },
   { key: "official_journal@1", version: 1, documentType: "official_journal", label: "Official journal", fields: officialJournalFields },
+  { key: "tender_notice@1", version: 1, documentType: "tender_notice", label: "Tender notice", fields: tenderFields },
   { key: "generic@1", version: 1, documentType: "generic", label: "General document", fields: genericFields },
 ];
 

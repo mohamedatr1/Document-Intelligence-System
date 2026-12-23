@@ -61,6 +61,18 @@ describe("document classifier", () => {
     expect(result.confidence).toBeGreaterThan(0.8);
   });
 
+  it("classifies French public tender notices", () => {
+    const result = classifyDocument([page([
+      "AVIS D'APPEL A CONSULTATION N°02/2025",
+      "Les soumissionnaires doivent retirer le cahier des charges.",
+      "Conditions d'éligibilité",
+      "objet: travaux de bâtiment",
+    ])], "marche-public-avis.pdf");
+    expect(result.category).toBe("tender_notice");
+    expect(result.abstained).toBe(false);
+    expect(result.confidence).toBeGreaterThan(0.8);
+  });
+
   it("does not classify from the filename alone", () => {
     const result = classifyDocument([page(["MEMORANDUM", "Internal note about the kitchen"])], "invoice.pdf");
     expect(result.abstained).toBe(true);

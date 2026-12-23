@@ -142,6 +142,30 @@ const KEYWORDS: Record<string, CategoryKeyword[]> = {
     { term: "decrets", weight: 2 },
     { term: "arrete", weight: 1 },
   ],
+  tender_notice: [
+    { term: "avis d'appel a consultation", weight: 7 },
+    { term: "avis d’appel à consultation", weight: 7 },
+    { term: "appel a consultation", weight: 5 },
+    { term: "appel d'offres", weight: 6 },
+    { term: "appel d’offres", weight: 6 },
+    { term: "avis d'appel d'offres", weight: 6 },
+    { term: "marche public", weight: 5 },
+    { term: "consultation", weight: 2 },
+    { term: "soumissionnaire", weight: 3 },
+    { term: "soumissionnaires", weight: 3 },
+    { term: "conditions d'eligibilite", weight: 3 },
+    { term: "conditions d’éligibilité", weight: 3 },
+    { term: "retrait du cahier des charges", weight: 4 },
+    { term: "cahier des charges", weight: 2 },
+    { term: "delai d'execution", weight: 2 },
+    { term: "tender notice", weight: 6 },
+    { term: "call for tenders", weight: 5 },
+    { term: "إعلان عن مناقصة", weight: 6 },
+    { term: "إعلان مناقصة", weight: 6 },
+    { term: "طلب العروض", weight: 4 },
+    { term: "مناقصة", weight: 3 },
+    { term: "استشارة", weight: 2 },
+  ],
 };
 
 export const CLASSIFIER_VERSION = "rules-v1";
@@ -197,6 +221,7 @@ export function classifyDocument(pages: PageText[], fileNameHint?: string): Clas
       contract: ["contract", "contrat", "vertrag", "contrato"],
       registration_form: ["registration", "formulaire", "anmeldung", "inscription"],
       official_journal: ["journal-officiel", "journal officiel", "official-journal", "official journal", "joradp"],
+      tender_notice: ["appel-offre", "appel offres", "appel-offres", "tender", "marche-public", "marche public", "consultation"],
     };
     for (const [key, terms] of Object.entries(aliases)) {
       if (terms.some((term) => f.includes(term))) {

@@ -39,7 +39,7 @@ function buildPage(rows: RowSpec[]): PageText {
   return { pageNo: 1, width: 612, height: 792, source: "pdf_text", text: pageText, lines };
 }
 
-async function extract(schemaKey: "invoice@1" | "purchase_order@1" | "contract@1" | "official_journal@1", rows: RowSpec[]) {
+async function extract(schemaKey: "invoice@1" | "purchase_order@1" | "contract@1" | "official_journal@1" | "tender_notice@1", rows: RowSpec[]) {
   const schema = getSchema(schemaKey);
   if (!schema) throw new Error(`missing schema ${schemaKey}`);
   const proposal = await heuristicProvider.extract({
@@ -274,6 +274,30 @@ describe("real-document extraction hardening", () => {
     expect(values.get("clauses[0].heading")).toBe("Article 1 : Objet du cahier des charges");
     expect(String(values.get("clauses[0].content"))).toContain("conditions sanitaires");
     expect(values.get("clauses[1].heading")).toBe("Article 2 : Conditions sanitaires d’importation");
+  });
+
+  it("extracts public tender notice fields and sections", async () => {
+    const { values } = await extract("tender_notice@1", [
+      "SOCIÉTÉ ALGÉRIENNE D'EXPERTISE ET DE CONTROLE TECHNIQUE AUTOMOBILE",
+      "AVIS D'APPEL A CONSULTATION N°02/2025",
+      "NIF 099816000305882",
+      "La société lance une consultation, ayant pour objet la sélection d’une entreprise en vue",
+      "des travaux d’aménagement du local de Maghnia.",
+      "I-Conditions d'éligibilité :",
+      "Entreprises disposant d'un certificat professionnel.",
+      "II- Lieu de retrait du cahier des charges :",
+      "Centre d'expertise de Tlemcen",
+      ": Tél : 040 91 98 98",
+    ]);
+    expect(values.get("title")).toBe("AVIS D'APPEL A CONSULTATION N°02/2025");
+    expect(values.get("notice_number")).toBe("02/2025");
+    expect(values.get("issuing_authority")).toBe("SOCIÉTÉ ALGÉRIENNE D'EXPERTISE ET DE CONTROLE TECHNIQUE AUTOMOBILE");
+    expect(String(values.get("object"))).toContain("travaux");
+    expect(values.get("location")).toBe("Maghnia");
+    expect(values.get("contact_phone")).toBe("040 91 98 98");
+    expect(values.get("tax_id")).toBe("099816000305882");
+    expect(String(values.get("clauses[0].heading"))).toContain("Conditions d'éligibilité");
+    expect(String(values.get("clauses[1].heading"))).toContain("Lieu de retrait");
   });
 
   it("extracts Arabic official-journal metadata and page-by-page content", async () => {

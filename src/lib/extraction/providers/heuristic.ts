@@ -40,6 +40,8 @@ const LABELS = {
   party_a_email: ["e-?mail", "courriel"],
   effective_date: ["effective\\s*date", "commencement\\s*date", "start\\s*date", "beginn", "date\\s*d'effet", "fecha\\s*de\\s*entrada\\s*en\\s*vigor"],
   expiry_date: ["expiry\\s*date", "expiration\\s*date", "end\\s*date", "termination\\s*date", "ende", "laufzeit", "date\\s*d'expiration", "fecha\\s*de\\s*vencimiento"],
+  publication_date: ["publication\\s*date", "date\\s*de\\s*publication", "publi[ée]\\s*le", "date\\s*d['’]affichage", "date\\s*du\\s*journal"],
+  submission_deadline: ["submission\\s*deadline", "date\\s*limite(?:\\s*de\\s*(?:d[ée]p[ôo]t|r[ée]ception))?", "date\\s*de\\s*cl[ôo]ture", "cl[ôo]ture\\s*des\\s*offres", "d[ée]p[ôo]t\\s*des\\s*offres", AR("آخر أجل"), AR("تاريخ غلق")],
   governing_law: ["governing\\s*law", "jurisdiction", "applicable\\s*law", "anwendbares\\s*recht", "droit\\s*applicable", "ley\\s*aplicable"],
   contract_value: ["contract\\s*value", "total\\s*contract\\s*value", "contract\\s*sum", "auftragswert", "valeur\\s*du\\s*contrat", "valor\\s*del\\s*contrato"],
   form_number: ["form\\s*(?:no\\.?|number|ref\\.?)", "application\\s*(?:no\\.?|number|ref\\.?)", "formular\\s*nr\\.?", "formulaire\\s*n[°o]?"],
@@ -642,6 +644,191 @@ function officialJournalPageChunks(pages: PageText[]): FieldProposal[] {
   return out;
 }
 
+function tenderNoticeProposals(pages: PageText[]): FieldProposal[] {
+  const out: FieldProposal[] = [];
+  const titleRe = /avis\s+d['’]appel|appel\s+d['’]offres?|avis\s+de\s+consultation|tender\s+notice|call\s+for\s+tenders|إعلان.*(?:مناقصة|استشارة)/i;
+  let titleLineHit: { page: PageText; line: TextLine } | null = null;
+  for (const page of pages) {
+    for (const line of page.lines) {
+      if (line.text.trim().length < 8) continue;
+      if (titleRe.test(line.text)) {
+        titleLineHit = { page, line };
+        const title = line.text.trim().slice(0, 200);
+        out.push({ path: "title", value: title, evidence: evidenceFor({ line, page, valueText: title }, title), confidence: 0.88 });
+        break;
+      }
+    }
+    if (titleLineHit) break;
+  }
+
+  // Notice / consultation number.
+  const numberPatterns = [/N\s*[°o]\s*([A-Za-z0-9][A-Za-z0-9/.\-]{1,30})/i, /(?:n[°o]|num[ée]ro|no\.?)\s*[:：]?\s*([A-Za-z0-9][A-Za-z0-9/.\-]{1,30})/i];
+  let numberFound = false;
+  if (titleLineHit) {
+    for (const pattern of numberPatterns) {
+      const m = pattern.exec(titleLineHit.line.text);
+      if (!m) continue;
+      const value = m[1].replace(/[.,;]$/, "").trim();
+      if (value.length < 2) continue;
+      out.push({ path: "notice_number", value, evidence: evidenceFor({ line: titleLineHit.line, page: titleLineHit.page, valueText: value }, value), confidence: 0.88 });
+      numberFound = true;
+      break;
+    }
+  }
+  if (!numberFound) {
+    for (const page of pages) {
+      for (const line of page.lines) {
+        if (!/(?:avis|consultation|appel|tender|notice|march[ée])/i.test(line.text)) continue;
+        for (const pattern of numberPatterns) {
+          const m = pattern.exec(line.text);
+          if (!m) continue;
+          const value = m[1].replace(/[.,;]$/, "").trim();
+          if (value.length < 2) continue;
+          out.push({ path: "notice_number", value, evidence: evidenceFor({ line, page, valueText: value }, value), confidence: 0.82 });
+          numberFound = true;
+          break;
+        }
+        if (numberFound) break;
+      }
+      if (numberFound) break;
+    }
+  }
+
+  // Issuing authority: first organisation-like line near the top of page 1.
+  let authorityFound = false;
+  for (const page of pages) {
+    const top = page.lines.filter((line) => line.bbox.y < 0.35).slice(0, 18);
+    for (const line of top) {
+      const cleaned = line.text.trim().replace(/^[=\-–•·*\s]+/, "").replace(/\s+/g, " ").trim();
+      if (cleaned.length < 8 || cleaned.length > 180) continue;
+      if (/^(?:avis|appel|consultation|objet|la présente|les entreprises|sont concern)/i.test(cleaned)) continue;
+      if (!/(?:soci[ée]t[ée]|entreprise|établissement|minist[èe]re|office|agence|direction|universit[ée]|commune|wilaya|\bSA\b|\bSPA\b|\bSARL\b|\bEURL\b|\bEPIC\b)/iu.test(cleaned)) continue;
+      out.push({ path: "issuing_authority", value: cleaned, evidence: evidenceFor({ line, page, valueText: cleaned }, cleaned), confidence: 0.86 });
+      authorityFound = true;
+      break;
+    }
+    if (authorityFound) break;
+  }
+
+  // Object: collect the sentence around "objet" across wrapped lines.
+  let objectValue = "";
+  for (const page of pages) {
+    const lines = page.lines;
+    for (let i = 0; i < lines.length; i++) {
+      const text = lines[i].text.trim();
+      const idx = text.toLowerCase().indexOf("objet");
+      if (idx < 0) continue;
+      if (/^(?:objet|objet\s+du\s+march[ée]|objet\s+de\s+la\s+consultation)\s*[:：]?$/i.test(text)) continue;
+      let first = text.slice(idx + 5).trim().replace(/^[:：\-–]+\s*/, "");
+      first = first.replace(/^(?:du\s+march[ée]|de\s+la\s+consultation)\s*[:：]?\s*/i, "").trim();
+      if (!first) continue;
+      const parts = [first];
+      let j = i;
+      while (!/[.!?]\s*$/.test(parts[parts.length - 1]) && parts.join(" ").length < 420 && j + 1 < lines.length && parts.length < 5) {
+        const next = lines[j + 1].text.trim();
+        if (!next || /^(?:[IVX]+[-–.)]|\d+[.)]|conditions?\b|lieu\b|la présente\b|article\b)/i.test(next)) break;
+        parts.push(next);
+        j += 1;
+      }
+      const value = parts.join(" ").replace(/\s+/g, " ").trim();
+      if (value.length < 8) continue;
+      out.push({ path: "object", value, evidence: { snippet: value, pageNo: page.pageNo, focusText: value, method: "rule" }, confidence: 0.85 });
+      objectValue = value;
+      break;
+    }
+    if (objectValue) break;
+  }
+
+  // Location from the object sentence.
+  if (objectValue) {
+    const locMatch = /\b(?:de|à|a|dans)\s+([A-ZÀ-Ý][\p{L}'’\-]{2,30})(?=[\s.,;:)]|$)/u.exec(objectValue);
+    if (locMatch) {
+      const value = locMatch[1];
+      for (const page of pages) {
+        const line = page.lines.find((l) => l.text.includes(value));
+        if (!line) continue;
+        out.push({ path: "location", value, evidence: evidenceFor({ line, page, valueText: value }, value), confidence: 0.78 });
+        break;
+      }
+    }
+  }
+
+  // Eligibility paragraph and withdrawal location section.
+  const collectSection = (path: string, headingPattern: RegExp, stopPattern: RegExp, maxChars: number) => {
+    for (const page of pages) {
+      const lines = page.lines;
+      for (let i = 0; i < lines.length; i++) {
+        if (!headingPattern.test(lines[i].text.trim())) continue;
+        const parts: string[] = [];
+        for (let j = i + 1; j < lines.length && parts.length < 10; j++) {
+          const t = lines[j].text.trim();
+          if (!t) continue;
+          if (lines[j].bbox.y > 0.9) break;
+          if (stopPattern.test(t)) break;
+          parts.push(t);
+          if (parts.join(" ").length > maxChars) break;
+        }
+        const value = parts.join(" ").replace(/\s+/g, " ").slice(0, maxChars + 100).trim();
+        if (value.length < 8) continue;
+        out.push({ path, value, evidence: { snippet: value, pageNo: page.pageNo, focusText: value, method: "rule" }, confidence: 0.82 });
+        return;
+      }
+    }
+  };
+  collectSection("eligibility", /conditions?\s+d['’]?[ée]ligibilit[ée]/i, /^(?:[IVX]+[-–.)]|\d+[.)]\s|lieu\b|la présente\b)/i, 650);
+  collectSection("withdrawal_location", /lieu\s+de\s+retrait/i, /^(?:(?:la\s+pr[ée]sente)\b|[IVX]+[-–.)]|\d+[.)]\s(?:capacit|conditions))/i, 500);
+
+  // First phone and tax identifier.
+  for (const page of pages) {
+    for (const line of page.lines) {
+      if (!out.some((f) => f.path === "contact_phone")) {
+        const m = /(?:T[ée]l[ée]phone|T[ée]l|Phone|Fax)\s*[:\-]?\s*([+0-9][0-9\s().\-]{6,20}[0-9])/i.exec(line.text);
+        if (m) {
+          const value = m[1].replace(/\s+/g, " ").trim();
+          out.push({ path: "contact_phone", value, evidence: evidenceFor({ line, page, valueText: value }, value), confidence: 0.8 });
+        }
+      }
+      if (!out.some((f) => f.path === "tax_id")) {
+        const m = /N\.?\s*I\.?\s*F\b[^0-9]{0,20}([0-9][0-9\s]{7,25})/i.exec(line.text);
+        if (m) {
+          const value = m[1].replace(/\s+/g, "");
+          if (value.length >= 8) out.push({ path: "tax_id", value, evidence: evidenceFor({ line, page, valueText: m[1].trim() }, m[1].trim()), confidence: 0.82 });
+        }
+      }
+    }
+  }
+
+  // Tender sections (I-, II-, 1., 2., ...) with body text.
+  let clauseIdx = 0;
+  for (const page of pages) {
+    const usable = page.lines.filter((line) => line.text.trim() && line.bbox.y <= 0.9);
+    const headingRe = /^(?:[IVX]+|\d+)\s*[-–.)]\s*\S/;
+    const blocks: { heading: TextLine; lines: TextLine[] }[] = [];
+    let current: { heading: TextLine; lines: TextLine[] } | null = null;
+    for (const line of usable) {
+      if (headingRe.test(line.text.trim())) {
+        if (current) blocks.push(current);
+        current = { heading: line, lines: [] };
+      } else if (current) {
+        current.lines.push(line);
+      }
+    }
+    if (current) blocks.push(current);
+    for (const block of blocks) {
+      const heading = block.heading.text.trim().slice(0, 200);
+      out.push({ path: `clauses[${clauseIdx}].heading`, value: heading, evidence: evidenceFor({ line: block.heading, page, valueText: heading }, heading), confidence: 0.84 });
+      if (block.lines.length) {
+        const content = block.lines.map((line) => line.text.trim()).join(" ").replace(/\s+/g, " ").slice(0, 1400).trim();
+        if (content.length >= 8) {
+          out.push({ path: `clauses[${clauseIdx}].content`, value: content, evidence: { snippet: content, pageNo: page.pageNo, focusText: content, method: "rule" }, confidence: 0.82 });
+        }
+      }
+      clauseIdx += 1;
+    }
+  }
+  return out;
+}
+
 function requiredPathsPresent() {
   return new Set<string>();
 }
@@ -853,6 +1040,10 @@ export const heuristicProvider: ExtractionProvider = {
       push(officialPublicationDate(pages));
       push(officialJournalSummary(pages));
       for (const chunk of officialJournalPageChunks(pages)) fields.push(chunk);
+    } else if (type === "tender_notice") {
+      for (const field of tenderNoticeProposals(pages)) fields.push(field);
+      push(dateProposal("publication_date", pages, LABELS.publication_date, 0.8, false));
+      push(dateProposal("submission_deadline", pages, LABELS.submission_deadline, 0.82, false));
     } else if (type === "registration_form") {
       push(textProposal("form_number", pages, LABELS.form_number, 0.8));
       push(textProposal("applicant_name", pages, LABELS.applicant_name, 0.85));
