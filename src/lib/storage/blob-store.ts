@@ -53,9 +53,20 @@ async function writeStored(key: string, sha256: string, stored: Buffer, mime: st
 
 async function readStored(sha256: string): Promise<Buffer> {
   if (useVercelBlob()) {
-    const result = await blobGet(blobKey(sha256), { access: "private" });
-    if (!result || result.statusCode !== 200 || !result.stream) throw errors.notFound("Blob content missing");
-    return Buffer.from(await new Response(result.stream).arrayBuffer());
+    // Private blob reads can briefly return 404 right after a write or after a previous
+    // workspace released a content-addressed object; retry briefly before failing the stage.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const result = await blobGet(blobKey(sha256), { access: "private" });
+        if (result && result.statusCode === 200 && result.stream) {
+          return Buffer.from(await new Response(result.stream).arrayBuffer());
+        }
+      } catch {
+        /* retry below */
+      }
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+    }
+    throw errors.notFound("Blob content missing");
   }
   const file = localBlobPath(sha256);
   if (!fs.existsSync(file)) throw errors.notFound("Blob content missing");
@@ -72,12 +83,16 @@ async function deleteStored(sha256: string): Promise<void> {
 
 export async function putBlob(data: Buffer, mime: string, kind: "original" | "page_image" | "derived"): Promise<BlobRecord> {
   const sha = sha256Hex(data);
+  const secret = config.security.encryptionKey;
   const existing = await one<BlobRecord>("SELECT * FROM blobs WHERE sha256 = ?", sha);
   if (existing) {
+    const storedExisting = existing.encryption_version === 1 && secret ? encryptBytes(data, secret) : data;
+    // Content-addressed objects can be shared across workspaces; re-materializing the stored
+    // bytes self-heals a missing object after an interrupted cleanup or storage eviction.
+    await writeStored(blobKey(sha), sha, storedExisting, mime);
     await run("UPDATE blobs SET ref_count = ref_count + 1 WHERE id = ?", existing.id);
     return { ...existing, ref_count: existing.ref_count + 1 };
   }
-  const secret = config.security.encryptionKey;
   const stored = secret ? encryptBytes(data, secret) : data;
   await writeStored(blobKey(sha), sha, stored, mime);
   const rec: BlobRecord = {
