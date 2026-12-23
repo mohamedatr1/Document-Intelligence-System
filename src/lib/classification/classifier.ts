@@ -126,6 +126,12 @@ const KEYWORDS: Record<string, CategoryKeyword[]> = {
   official_journal: [
     { term: "الجريدة الرسمية", weight: 6 },
     { term: "الجريدة الرسمية للجمهورية", weight: 5 },
+    { term: "الجريدة", weight: 2 },
+    { term: "الرسمية", weight: 2 },
+    { term: "المطبعة", weight: 1 },
+    { term: "العدد", weight: 1 },
+    { term: "الجمهور", weight: 1 },
+    { term: "الجزائر", weight: 1 },
     { term: "journal officiel", weight: 6 },
     { term: "official journal", weight: 6 },
     { term: "journal officiel de la republique", weight: 5 },

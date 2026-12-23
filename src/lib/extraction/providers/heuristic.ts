@@ -556,38 +556,45 @@ function officialJournalTitle(pages: PageText[]): FieldProposal | null {
 }
 
 function officialIssueNumber(pages: PageText[]): FieldProposal | null {
-  const pattern = /العدد\s*([0-9\u0660-\u0669\u06F0-\u06F9]+)/u;
-  for (const page of pages) {
-    for (const line of page.lines) {
-      const m = pattern.exec(line.text);
-      if (!m) continue;
-      const value = normalizeDigits(m[1]).trim();
-      if (!value) continue;
-      return {
-        path: "issue_number",
-        value,
-        evidence: evidenceFor({ line, page, valueText: m[0] }, m[0]),
-        confidence: 0.86,
-      };
+  const patterns = [/العدد\s*([0-9\u0660-\u0669\u06F0-\u06F9]+)/u, /([0-9\u0660-\u0669\u06F0-\u06F9]+)\s+العدد/u];
+  for (const pattern of patterns) {
+    for (const page of pages) {
+      for (const line of page.lines) {
+        const m = pattern.exec(line.text);
+        if (!m) continue;
+        const value = normalizeDigits(m[1]).trim();
+        if (!value) continue;
+        return {
+          path: "issue_number",
+          value,
+          evidence: evidenceFor({ line, page, valueText: m[0] }, m[0]),
+          confidence: 0.86,
+        };
+      }
     }
   }
   return null;
 }
 
 function officialPublicationDate(pages: PageText[]): FieldProposal | null {
-  const pattern = /(\d{1,2})\s+([\p{L}]+)\s+(?:سنة\s+)?(\d{4})/u;
-  for (const page of pages) {
-    for (const line of page.lines) {
-      const m = pattern.exec(line.text);
-      if (!m) continue;
-      const value = `${m[1]} ${m[2]} ${m[3]}`;
-      if (parseDateValue(value).value === null) continue;
-      return {
-        path: "publication_date",
-        value,
-        evidence: evidenceFor({ line, page, valueText: value }, value),
-        confidence: 0.85,
-      };
+  const patterns = [
+    /(\d{1,2})\s+([\p{L}]+)\s+(?:سنة\s+)?(\d{4})/u,
+    /(\d{4})\s+سنة\s+([\p{L}]+)\s+(\d{1,2})/u,
+  ];
+  for (const pattern of patterns) {
+    for (const page of pages) {
+      for (const line of page.lines) {
+        const m = pattern.exec(line.text);
+        if (!m) continue;
+        const value = /^\d{4}$/.test(m[1]) ? `${m[3]} ${m[2]} ${m[1]}` : `${m[1]} ${m[2]} ${m[3]}`;
+        if (parseDateValue(value).value === null) continue;
+        return {
+          path: "publication_date",
+          value,
+          evidence: evidenceFor({ line, page, valueText: value }, value),
+          confidence: 0.85,
+        };
+      }
     }
   }
   return null;
