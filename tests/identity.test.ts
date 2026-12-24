@@ -110,7 +110,7 @@ describe("identity lifecycle and scoped access", () => {
     const created = await createUser(admin, { email, name: "MFA Tester", role: "reviewer", password: "Mfa-Start-2026!" });
     const enrollmentUser = await userFor(email);
     const enrollment = await beginTotpEnrollment(enrollmentUser);
-    expect(enrollment.secret).toMatch(/^[a-f0-9]{40}$/);
+    expect(enrollment.secret).toMatch(/^[A-Z2-7]{32}$/);
     expect(enrollment.recoveryCodes).toHaveLength(8);
     const confirmed = await confirmTotpEnrollment(enrollmentUser, totpCode(enrollment.secret));
     expect(confirmed.ok).toBe(true);

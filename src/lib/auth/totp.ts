@@ -1,13 +1,62 @@
 import crypto from "node:crypto";
 import { randomBytes } from "node:crypto";
 
-/** RFC 6238 TOTP with a 30-second period. Secrets are stored encrypted by the caller. */
-export function generateTotpSecret(): string {
-  return randomBytes(20).toString("hex");
+/**
+ * RFC 6238 TOTP with a 30-second period. Secrets are stored encrypted by the caller.
+ * Authenticator apps expect Base32 secrets (RFC 4648), so generated secrets are
+ * Base32-encoded. Legacy hex-encoded secrets (40 hex chars) still decode correctly.
+ */
+const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+export function encodeBase32(bytes: Buffer): string {
+  let bits = 0;
+  let value = 0;
+  let output = "";
+  for (const byte of bytes) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      output += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) output += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  return output;
 }
 
-function hotp(secretHex: string, counter: number): string {
-  const key = Buffer.from(secretHex, "hex");
+export function decodeBase32(secret: string): Buffer {
+  const cleaned = secret.replace(/[\s_-]/g, "").toUpperCase().replace(/=+$/, "");
+  let bits = 0;
+  let value = 0;
+  const bytes: number[] = [];
+  for (const ch of cleaned) {
+    const index = BASE32_ALPHABET.indexOf(ch);
+    if (index < 0) throw new Error("Invalid Base32 secret");
+    value = (value << 5) | index;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+/** Decode a stored TOTP secret: current Base32 format, with legacy hex fallback. */
+export function totpSecretBytes(secret: string): Buffer {
+  const cleaned = secret.replace(/[\s_-]/g, "");
+  const isLegacyHex = /^[0-9a-f]+$/i.test(cleaned)
+    && cleaned.length % 2 === 0
+    && (cleaned.length === 40 || /[0189]/.test(cleaned));
+  return isLegacyHex ? Buffer.from(cleaned, "hex") : decodeBase32(cleaned);
+}
+
+export function generateTotpSecret(): string {
+  return encodeBase32(randomBytes(20));
+}
+
+function hotp(secret: string, counter: number): string {
+  const key = totpSecretBytes(secret);
   const counterBuffer = Buffer.alloc(8);
   counterBuffer.writeBigUInt64BE(BigInt(counter));
   const digest = crypto.createHmac("sha1", key).update(counterBuffer).digest();
@@ -19,25 +68,29 @@ function hotp(secretHex: string, counter: number): string {
   return String(code % 1_000_000).padStart(6, "0");
 }
 
-export function totpCode(secretHex: string, atMs = Date.now()): string {
+export function totpCode(secret: string, atMs = Date.now()): string {
   const counter = Math.floor(atMs / 30_000);
-  return hotp(secretHex, counter);
+  return hotp(secret, counter);
 }
 
-export function verifyTotp(secretHex: string, code: string, atMs = Date.now()): boolean {
+export function verifyTotp(secret: string, code: string, atMs = Date.now()): boolean {
   const candidate = code.replace(/\s/g, "");
   if (!/^\d{6}$/.test(candidate)) return false;
-  const counter = Math.floor(atMs / 30_000);
-  for (const drift of [-1, 0, 1]) {
-    if (hotp(secretHex, counter + drift) === candidate) return true;
+  let expected: string[];
+  try {
+    const counter = Math.floor(atMs / 30_000);
+    expected = [-1, 0, 1].map((drift) => hotp(secret, counter + drift));
+  } catch {
+    return false;
   }
-  return false;
+  return expected.some((value) => value === candidate);
 }
 
-export function otpauthUrl(email: string, label: string, secretHex: string): string {
+export function otpauthUrl(email: string, label: string, secret: string): string {
   const issuer = encodeURIComponent(label);
   const account = encodeURIComponent(email);
-  return `otpauth://totp/${issuer}:${account}?secret=${secretHex.toUpperCase()}&issuer=${issuer}&digits=6&period=30`;
+  const encodedSecret = secret.replace(/[\s_-]/g, "").toUpperCase().replace(/=+$/, "");
+  return `otpauth://totp/${issuer}:${account}?secret=${encodedSecret}&issuer=${issuer}&digits=6&period=30`;
 }
 
 export function generateRecoveryCodes(count = 8): string[] {
