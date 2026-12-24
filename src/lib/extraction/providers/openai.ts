@@ -140,22 +140,23 @@ function createLiveProvider(
       description: `${label}: OpenAI-compatible chat completions with structured output and evidence quotes.`,
     },
     async extract(input: ExtractionInput): Promise<ExtractionProposal> {
-      if (!settings.apiKey) {
+      const runtime = input.providerConfig ?? settings;
+      if (!runtime.apiKey) {
         throw new ExtractionProviderError(`${label} extraction provider is not configured (${keyEnv} missing). No model call was made.`, 500, false);
       }
       const started = Date.now();
       const messages = buildMessages(input);
       const headers: Record<string, string> = {
         "content-type": "application/json",
-        authorization: `Bearer ${settings.apiKey}`,
-        "user-agent": settings.userAgent,
+        authorization: `Bearer ${runtime.apiKey}`,
+        "user-agent": runtime.userAgent,
       };
-      if (settings.sessionHeader && input.sessionId) {
-        headers[settings.sessionHeader] = input.sessionId;
+      if (runtime.sessionHeader && input.sessionId) {
+        headers[runtime.sessionHeader] = input.sessionId;
       }
 
       const requestBody = (withResponseFormat: boolean) => ({
-        model: settings.model,
+        model: runtime.model,
         temperature: 0,
         messages,
         ...(withResponseFormat ? { response_format: { type: "json_schema", json_schema: EXTRACTION_RESPONSE_SCHEMA } } : {}),
@@ -166,9 +167,9 @@ function createLiveProvider(
         let lastTimeout: unknown = null;
         for (let attempt = 0; attempt < 3; attempt++) {
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), settings.timeoutMs);
+          const timer = setTimeout(() => controller.abort(), runtime.timeoutMs);
           try {
-            const response = await fetch(`${settings.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+            const response = await fetch(`${runtime.baseUrl.replace(/\/$/, "")}/chat/completions`, {
               method: "POST",
               signal: controller.signal,
               headers,
@@ -191,7 +192,7 @@ function createLiveProvider(
           }
         }
         throw new ExtractionProviderError(
-          `${label} request timed out after ${settings.timeoutMs} ms (${lastTimeout instanceof Error ? lastTimeout.message : "aborted"})`,
+          `${label} request timed out after ${runtime.timeoutMs} ms (${lastTimeout instanceof Error ? lastTimeout.message : "aborted"})`,
           504,
           true,
         );
@@ -277,7 +278,7 @@ function createLiveProvider(
         fields,
         abstained: parsed.abstained ?? [],
         provider: key,
-        model: settings.model,
+        model: runtime.model,
         promptVersion: PROMPT_VERSION,
         rawResponse: content.slice(0, 20_000),
         tokensIn,

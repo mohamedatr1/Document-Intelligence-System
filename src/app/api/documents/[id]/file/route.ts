@@ -14,20 +14,21 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
     const user = rawUser ? assertMfaSatisfied(rawUser) : null;
     if (!user) throw errors.unauthorized();
     const { id } = await ctx.params;
-    const doc = getDocumentRow(user.orgId, id);
+    const doc = await getDocumentRow(user.orgId, id);
     if (!doc) throw errors.notFound("Document not found");
     const url = new URL(request.url);
     const versionId = url.searchParams.get("version") ?? doc.current_version_id;
-    const version = one<{ blob_id: string; mime: string; sha256: string }>(
+    if (!versionId) throw errors.notFound("Version not found");
+    const version = await one<{ blob_id: string; mime: string; sha256: string }>(
       "SELECT blob_id, mime, sha256 FROM document_versions WHERE id = ? AND document_id = ? AND org_id = ?",
       versionId, doc.id, user.orgId,
     );
     if (!version) throw errors.notFound("Version not found");
-    const blob = blobById(version.blob_id);
+    const blob = await blobById(version.blob_id);
     if (!blob) throw errors.notFound("File missing from storage");
-    const bytes = readBlob(version.blob_id);
+    const bytes = await readBlob(version.blob_id);
 
-    recordAudit({
+    await recordAudit({
       orgId: user.orgId,
       actor: { type: "user", id: user.id },
       action: "document.file_viewed",

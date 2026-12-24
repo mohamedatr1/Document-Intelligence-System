@@ -14,8 +14,8 @@ export async function PATCH(request: Request, ctx: { params: Promise<{ id: strin
     if (!roleAtLeast(user.role, "admin")) throw errors.forbidden("Admin role required");
     const { id } = await ctx.params;
     const body = await readJson<{ isActive?: boolean; role?: Role }>(request, 32_000);
-    if (typeof body.isActive === "boolean") return json(setUserActive(user, id, body.isActive));
-    if (body.role) return json(setUserRole(user, id, body.role));
+    if (typeof body.isActive === "boolean") return json(await setUserActive(user, id, body.isActive));
+    if (body.role) return json(await setUserRole(user, id, body.role));
     throw errors.validation("Provide isActive or role");
   } catch (err) {
     return errorResponse(err);

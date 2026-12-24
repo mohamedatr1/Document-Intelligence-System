@@ -1,6 +1,7 @@
 import type { NormalizedBox, PageText } from "../documents/layout";
 import { boxForRange, collapseWhitespace, locateSnippet, unionBoxes } from "../documents/layout";
 import type { EvidenceProposal, FieldProposal } from "../extraction/types";
+import { normalizeDigits } from "../extraction/normalize";
 
 export type AssociatedEvidence = {
   pageNo: number | null;
@@ -18,7 +19,7 @@ export type AssociationResult = {
   warnings: string[];
 };
 
-const MAX_SNIPPET = 400;
+const MAX_SNIPPET = 2000;
 
 function valueLooksGarbled(value: unknown): boolean {
   if (typeof value !== "string") return false;
@@ -41,26 +42,39 @@ function numberVariants(value: number): string[] {
   const grouped = (sep: string) => intPart.replace(/\B(?=(\d{3})+(?!\d))/g, sep);
   const integer = abs % 1 === 0;
   const variants = new Set<string>();
+  const decimals = new Set([decPart]);
+  if (decPart.endsWith("0")) {
+    const trimmed = decPart.replace(/0+$/, "");
+    if (trimmed) decimals.add(trimmed);
+  }
   for (const int of new Set([intPart, grouped(" "), grouped(","), grouped(".")])) {
-    variants.add(`${sign}${int}`);
-    if (integer) variants.add(`${sign}${int}.00`);
-    variants.add(`${sign}${int}.${decPart}`);
-    variants.add(`${sign}${int},${decPart}`);
-    if (integer) variants.add(`${sign}${int},00`);
+    if (integer) {
+      variants.add(`${sign}${int}`);
+      variants.add(`${sign}${int}.00`);
+      variants.add(`${sign}${int},00`);
+    }
+    for (const dec of decimals) {
+      if (!dec) continue;
+      variants.add(`${sign}${int}.${dec}`);
+      variants.add(`${sign}${int},${dec}`);
+    }
   }
   return [...variants];
 }
 
-/** ISO date (normalised) vs. the day-first spellings common in European documents. */
+/** ISO date (normalised) vs. the day-first/month-first spellings common in documents. */
 function dateVariants(value: string): string[] {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return [value];
   const [, year, month, day] = match;
   const short = (n: string) => n.replace(/^0/, "");
-  const out = new Set([value, `${year}/${month}/${day}`]);
+  const out = new Set([value, `${year}/${month}/${day}`, `${year}.${month}.${day}`]);
   for (const sep of ["/", "-", "."]) {
     out.add(`${day}${sep}${month}${sep}${year}`);
     out.add(`${short(day)}${sep}${short(month)}${sep}${year}`);
+    // US-style month/day/year (common on exported invoices)
+    out.add(`${month}${sep}${day}${sep}${year}`);
+    out.add(`${short(month)}${sep}${short(day)}${sep}${year}`);
   }
   return [...out];
 }
@@ -70,17 +84,32 @@ function containsToken(text: string, variant: string): boolean {
   return new RegExp(`(?<![\\d])${escapeRegex(variant.toLowerCase())}(?![\\d])`).test(text);
 }
 
+function containsNumberToken(text: string, variant: string): boolean {
+  // A number must match as a whole token, not merely share a digit prefix/suffix.
+  // Reject the same sign-flipped value and prefixes of a decimal or grouped number
+  // (e.g. 100 must not be "supported" by 100.50, -100.00, 1,100 or 1 100).
+  const negative = variant.startsWith("-");
+  const prefix = negative
+    ? "(?<![\\d.,-])"
+    : "(?<![\\d.,-])(?<!\\d[ \\u00a0\\u202f])";
+  const suffix = "(?![\\d])(?![.,]\\d)(?![ \\u00a0\\u202f]\\d{3}(?!\\d))";
+  return new RegExp(`${prefix}${escapeRegex(variant.toLowerCase())}${suffix}`).test(text);
+}
+
 /** ISO currency codes and the symbols/abbreviations documents actually print. */
 const CURRENCY_ALIASES: Record<string, string[]> = {
-  DZD: ["DA", "DZD"],
+  DZD: ["DA", "DZD", "دج", "د.ج", "دينار", "دينار جزائري", "dinars algériens"],
   EUR: ["€", "EUR"],
   USD: ["$", "USD", "US$"],
   GBP: ["£", "GBP"],
-  MAD: ["MAD", "DH", "DHS"],
-  TND: ["TND", "DT"],
+  MAD: ["MAD", "DH", "DHS", "درهم"],
+  TND: ["TND", "DT", "دينار تونسي"],
   CHF: ["CHF"],
-  CAD: ["CAD", "C$"],
-  AUD: ["AUD", "A$"],
+  CAD: ["CAD", "C$", "$"],
+  AUD: ["AUD", "A$", "$"],
+  NZD: ["NZD", "NZ$", "$"],
+  SGD: ["SGD", "S$", "$"],
+  HKD: ["HKD", "HK$", "$"],
   SAR: ["SAR", "SR"],
   AED: ["AED", "DH"],
   EGP: ["EGP", "LE"],
@@ -118,19 +147,27 @@ function tokensAppearInOrder(value: string, snippet: string): boolean {
 
 function valueAppearsIn(snippet: string, value: unknown): boolean {
   if (value === null || value === undefined) return false;
-  const text = collapseWhitespace(snippet).toLowerCase();
+  const normalizedText = collapseWhitespace(normalizeDigits(snippet)).toLowerCase();
+  const compactText = normalizedText.replace(/(?<=\d)\s+(?=\d)/g, "");
+  const text = normalizedText;
+  const historyText = compactText;
   if (typeof value === "string") {
-    const collapsed = collapseWhitespace(value).toLowerCase();
-    if (text.includes(collapsed)) return true;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-      return dateVariants(value).some((v) => containsToken(text, v));
+    const normalizedValue = normalizeDigits(value);
+    const collapsed = collapseWhitespace(normalizedValue).toLowerCase();
+    if (text.includes(collapsed) || historyText.includes(collapsed)) return true;
+    const digitsCompact = collapsed.replace(/\s+(?=\d)/g, "");
+    if (digitsCompact !== collapsed && (text.includes(digitsCompact) || historyText.includes(digitsCompact))) return true;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(normalizedValue)) {
+      const variants = dateVariants(normalizedValue);
+      return variants.some((v) => containsToken(text, v) || containsToken(historyText, v));
     }
-    const aliases = CURRENCY_ALIASES[value.trim().toUpperCase()];
+    const aliases = CURRENCY_ALIASES[normalizedValue.trim().toUpperCase()];
     if (aliases?.some((alias) => containsWord(text, alias))) return true;
-    return tokensAppearInOrder(value, text);
+    return tokensAppearInOrder(normalizedValue, text);
   }
   if (typeof value === "number") {
-    return numberVariants(value).some((v) => containsToken(text, v));
+    const variants = numberVariants(value);
+    return variants.some((v) => containsNumberToken(text, v) || containsNumberToken(historyText, v));
   }
   return false;
 }

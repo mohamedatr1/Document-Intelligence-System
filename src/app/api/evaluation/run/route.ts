@@ -8,7 +8,7 @@ import { terminateOcrWorker } from "@/lib/documents/ocr";
 import { config } from "@/lib/config";
 
 export const runtime = "nodejs";
-export const maxDuration = 600;
+export const maxDuration = 300;
 
 let evaluationInProgress = false;
 
@@ -27,8 +27,8 @@ export async function POST(request: Request) {
       ? (body.provider as (typeof allowed)[number])
       : "heuristic";
 
-    const org = one<{ id: string }>("SELECT id FROM orgs WHERE slug = 'eval-lab'");
-    const runner = one<{ id: string }>("SELECT id FROM users WHERE email = 'system@eval-lab.test'");
+    const org = await one<{ id: string }>("SELECT id FROM orgs WHERE slug = 'eval-lab'");
+    const runner = await one<{ id: string }>("SELECT id FROM users WHERE email = 'system@eval-lab.test'");
     if (!org || !runner) throw errors.conflict("Evaluation organisation is not seeded. Run npm run seed.");
 
     if (provider === "opencode-go" && !config.extraction.opencodeGo.apiKey) {
@@ -41,7 +41,7 @@ export async function POST(request: Request) {
     evaluationInProgress = true;
     try {
       const outcome = await runEvaluation({ orgId: org.id, actorId: runner.id, providerKey: provider });
-      recordAudit({
+      await recordAudit({
         orgId: user.orgId,
         actor: { type: "user", id: user.id },
         action: "evaluation.completed",

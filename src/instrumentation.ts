@@ -4,9 +4,9 @@ export async function register(): Promise<void> {
   if (process.env.NEXT_PHASE === "phase-production-build") return;
   try {
     const { config } = await import("@/lib/config");
-    if (!config.worker.enabled) {
+    if (!config.worker.enabled || process.env.VERCEL === "1") {
       const { log } = await import("@/lib/observability/logging");
-      log.info("worker.disabled", { reason: "DOC_INTEL_EMBEDDED_WORKER=false" });
+      log.info("worker.disabled", { reason: process.env.VERCEL === "1" ? "vercel-queue-mode" : "DOC_INTEL_EMBEDDED_WORKER=false" });
       return;
     }
     const { startEmbeddedWorker } = await import("@/lib/pipeline/worker");

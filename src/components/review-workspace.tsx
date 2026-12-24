@@ -4,7 +4,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { StatusBadge } from "@/components/status-badge";
+import { TablePreviewPanel } from "@/components/table-preview";
+import { TextPreviewPanel } from "@/components/text-preview";
 import { ProgressBar, formatPercent } from "@/components/ui";
+import type { TablePreview } from "@/lib/documents/table";
 
 export type WorkspaceField = {
   id: string;
@@ -27,7 +30,16 @@ export type WorkspaceField = {
   correctedBy: string | null;
 };
 
-export type WorkspacePage = { pageNo: number; width: number; height: number; textSource: string; ocrConfidence: number | null };
+export type WorkspacePage = {
+  pageNo: number;
+  width: number;
+  height: number;
+  textSource: string;
+  ocrConfidence: number | null;
+  text: string;
+  hasImage: boolean;
+  table?: TablePreview | null;
+};
 
 type Props = {
   docId: string;
@@ -118,6 +130,16 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
   const page = pages.find((p) => p.pageNo === pageNo) ?? pages[0];
   const pageCount = pages.length;
 
+  const pageHighlights = useMemo(() => {
+    if (!page) return [];
+    const source = showAllEvidence
+      ? fields.flatMap((field) => field.evidence)
+      : selected?.evidence ?? [];
+    return source
+      .filter((evidence) => evidence.pageNo === page.pageNo)
+      .map((evidence) => ({ snippet: evidence.snippet, bbox: evidence.bbox }));
+  }, [page, selected, fields, showAllEvidence]);
+
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
       <section aria-label="Document viewer" className="card overflow-hidden">
@@ -128,34 +150,62 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
             <button type="button" className="btn btn-sm" onClick={() => setPageNo((p) => Math.min(pageCount, p + 1))} disabled={pageNo >= pageCount} aria-label="Next page">→</button>
           </div>
           <div className="flex items-center gap-1">
-            <button type="button" className="btn btn-sm" onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100))} aria-label="Zoom out">−</button>
-            <span className="w-12 text-center text-[0.74rem] tabular">{Math.round(zoom * 100)}%</span>
-            <button type="button" className="btn btn-sm" onClick={() => setZoom((z) => Math.min(3, Math.round((z + 0.25) * 100) / 100))} aria-label="Zoom in">+</button>
-            <button type="button" className={`btn btn-sm ${showAllEvidence ? "btn-primary" : ""}`} onClick={() => setShowAllEvidence((v) => !v)} aria-pressed={showAllEvidence}>
-              All evidence
-            </button>
+            {page?.hasImage ? (
+              <>
+                <button type="button" className="btn btn-sm" onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100))} aria-label="Zoom out">−</button>
+                <span className="w-12 text-center text-[0.74rem] tabular">{Math.round(zoom * 100)}%</span>
+                <button type="button" className="btn btn-sm" onClick={() => setZoom((z) => Math.min(3, Math.round((z + 0.25) * 100) / 100))} aria-label="Zoom in">+</button>
+                <button type="button" className={`btn btn-sm ${showAllEvidence ? "btn-primary" : ""}`} onClick={() => setShowAllEvidence((v) => !v)} aria-pressed={showAllEvidence}>
+                  All evidence
+                </button>
+              </>
+            ) : page?.table ? (
+              <>
+                <span className="chip chip-neutral">Table view</span>
+                <button type="button" className={`btn btn-sm ${showAllEvidence ? "btn-primary" : ""}`} onClick={() => setShowAllEvidence((v) => !v)} aria-pressed={showAllEvidence}>
+                  All evidence
+                </button>
+              </>
+            ) : (
+              <>
+                <span className="chip chip-neutral">Text view</span>
+                <button type="button" className={`btn btn-sm ${showAllEvidence ? "btn-primary" : ""}`} onClick={() => setShowAllEvidence((v) => !v)} aria-pressed={showAllEvidence}>
+                  All evidence
+                </button>
+              </>
+            )}
           </div>
         </div>
 
         <div className="max-h-[72vh] overflow-auto bg-[#e9e8e3] p-4" tabIndex={0} aria-label="Scrollable document pages">
           {page ? (
-            <div className="mx-auto doc-page relative bg-white" style={{ width: `${zoom * 100}%`, maxWidth: zoom <= 1 ? "100%" : "none" }}>
-              {evidenceBoxes.map((box, i) => (
-                <span
-                  key={`${box.label}-${i}`}
-                  className="pointer-events-none absolute rounded-[2px] border-2 border-[#1f6f5c] bg-[#1f6f5c]/15"
-                  style={{ left: `${(box.bbox!.x) * 100}%`, top: `${(box.bbox!.y) * 100}%`, width: `${box.bbox!.w * 100}%`, height: `${box.bbox!.h * 100}%` }}
-                  title={box.label}
+            page.hasImage ? (
+              <div className="mx-auto doc-page relative bg-white" style={{ width: `${zoom * 100}%`, maxWidth: zoom <= 1 ? "100%" : "none" }}>
+                {evidenceBoxes.map((box, i) => (
+                  <span
+                    key={`${box.label}-${i}`}
+                    className="pointer-events-none absolute rounded-[2px] border-2 border-[#1f6f5c] bg-[#1f6f5c]/15"
+                    style={{ left: `${(box.bbox!.x) * 100}%`, top: `${(box.bbox!.y) * 100}%`, width: `${box.bbox!.w * 100}%`, height: `${box.bbox!.h * 100}%` }}
+                    title={box.label}
+                  >
+                    <span className="absolute -left-1 -top-1 h-2.5 w-2.5 rounded-full bg-[#1f6f5c] ring-2 ring-white shadow" />
+                  </span>
+                ))}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={`/api/documents/${docId}/pages/${page.pageNo}/image?v=${versionId}`}
+                  alt={`Page ${page.pageNo} of the document`}
+                  className="block h-auto w-full select-none"
+                  draggable={false}
                 />
-              ))}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={`/api/documents/${docId}/pages/${page.pageNo}/image?v=${versionId}`}
-                alt={`Page ${page.pageNo} of the document`}
-                className="block h-auto w-full select-none"
-                draggable={false}
-              />
-            </div>
+              </div>
+            ) : page.table ? (
+              <div className="mx-auto w-full max-w-5xl">
+                <TablePreviewPanel table={page.table} highlights={pageHighlights} />
+              </div>
+            ) : (
+              <TextPreviewPanel text={page.text} highlights={pageHighlights} />
+            )
           ) : (
             <p className="p-8 text-center text-[0.85rem] text-ink-500">No rendered pages are available for this version.</p>
           )}
@@ -163,7 +213,7 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-100 px-3 py-2 text-[0.72rem] text-ink-500">
           <span>
-            {page ? `${page.textSource === "ocr" ? "OCR text layer" : page.textSource === "pdf_text" ? "Digital text layer" : "No text layer"}${page.ocrConfidence !== null ? ` · OCR confidence ${Math.round(page.ocrConfidence)}%` : ""}` : "—"}
+            {page ? `${page.table ? (page.table.format === "xlsx" ? "Spreadsheet (direct parse)" : "Delimited table (direct parse)") : page.textSource === "ocr" ? "OCR text layer" : page.textSource === "pdf_text" ? "Digital text layer" : page.textSource === "tabular" ? "Tabular data (direct parse)" : "No text layer"}${page.ocrConfidence !== null ? ` · OCR confidence ${Math.round(page.ocrConfidence)}%` : ""}` : "—"}
           </span>
           <Link className="font-semibold text-accent hover:underline" href={`/api/documents/${docId}/file?v=${versionId}`} target="_blank" rel="noreferrer">
             Open original file
@@ -183,7 +233,13 @@ export function ReviewWorkspace({ docId, versionId, pages, fields, canReview, do
             <StatusBadge status={docStatus} />
           </div>
           <div className="mt-3">
-            <ProgressBar label="Required fields approved" value={readiness.requiredApproved} max={readiness.requiredTotal || 1} />
+            {readiness.requiredTotal > 0 ? (
+              <ProgressBar label="Required fields approved" value={readiness.requiredApproved} max={readiness.requiredTotal} />
+            ) : (
+              <p className="text-[0.76rem] text-ink-500">
+                No required fields for this category. Approval uses the document-level review and validation checks above.
+              </p>
+            )}
           </div>
           {readiness.blockers.length ? (
             <details className="mt-2">

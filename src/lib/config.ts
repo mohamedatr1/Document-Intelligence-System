@@ -6,21 +6,27 @@ import fs from "node:fs";
  * and pre-existing process.env values always win (tests set their own data dir).
  */
 function loadLocalEnv(): void {
-  try {
-    const text = fs.readFileSync(path.join(process.cwd(), ".env"), "utf8");
-    for (const line of text.split(/\r?\n/)) {
-      const match = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
-      if (!match) continue;
-      const [, name, raw] = match;
-      if (process.env[name] !== undefined) continue;
-      let value = raw.trim();
-      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-        value = value.slice(1, -1);
+  if (process.env.VERCEL) return;
+  const candidates = process.env.NODE_ENV === "test"
+    ? [".env.test.local", ".env.local", ".env"]
+    : [".env.local", ".env"];
+  for (const filename of candidates) {
+    try {
+      const text = fs.readFileSync(path.join(/* turbopackIgnore: true */ process.cwd(), filename), "utf8");
+      for (const line of text.split(/\r?\n/)) {
+        const match = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
+        if (!match) continue;
+        const [, name, raw] = match;
+        if (process.env[name] !== undefined) continue;
+        let value = raw.trim();
+        if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+          value = value.slice(1, -1);
+        }
+        process.env[name] = value;
       }
-      process.env[name] = value;
+    } catch {
+      /* file not present */
     }
-  } catch {
-    /* no .env present */
   }
 }
 
@@ -32,7 +38,9 @@ function env(name: string, fallback: string): string {
 }
 
 const root = process.cwd();
-const dataDir = path.resolve(root, env("DOC_INTEL_DATA_DIR", "data"));
+const dataDir = process.env.VERCEL
+  ? "/tmp/docintel"
+  : path.resolve(/* turbopackIgnore: true */ root, env("DOC_INTEL_DATA_DIR", "data"));
 
 const opencodeGoConfig = {
   baseUrl: env("OPENCODE_GO_BASE_URL", "https://opencode.ai/inference/go/v1"),
@@ -56,19 +64,26 @@ const openaiConfig = {
 export const config = {
   appName: "Document Intelligence System",
   dataDir,
-  dbPath: path.resolve(dataDir, env("DOC_INTEL_DB", "docintel.db")),
-  blobDir: path.resolve(dataDir, "blobs"),
-  quarantineDir: path.resolve(dataDir, "quarantine"),
-  pageImageDir: path.resolve(dataDir, "page-images"),
-  benchmarkDir: path.resolve(root, "benchmark", "dataset"),
-  benchmarkRunsDir: path.resolve(root, "benchmark", "runs"),
+  dbPath: path.resolve(/* turbopackIgnore: true */ dataDir, env("DOC_INTEL_DB", "docintel.db")),
+  blobDir: path.resolve(/* turbopackIgnore: true */ dataDir, "blobs"),
+  quarantineDir: path.resolve(/* turbopackIgnore: true */ dataDir, "quarantine"),
+  pageImageDir: path.resolve(/* turbopackIgnore: true */ dataDir, "page-images"),
+  benchmarkDir: process.env.VERCEL
+    ? path.resolve(/* turbopackIgnore: true */ dataDir, "benchmark-dataset")
+    : path.resolve(/* turbopackIgnore: true */ root, "benchmark", "dataset"),
+  benchmarkRunsDir: process.env.VERCEL
+    ? path.resolve(/* turbopackIgnore: true */ dataDir, "benchmark-runs")
+    : path.resolve(/* turbopackIgnore: true */ root, "benchmark", "runs"),
   maxUploadBytes: Number(env("DOC_INTEL_MAX_UPLOAD_MB", "25")) * 1024 * 1024,
   maxPdfPages: Number(env("DOC_INTEL_MAX_PDF_PAGES", "60")),
+  maxOcrPages: Number(env("DOC_INTEL_MAX_OCR_PAGES", process.env.VERCEL ? "10" : "60")),
+  maxTabularRows: Number(env("DOC_INTEL_MAX_TABULAR_ROWS", "2000")),
+  maxTabularColumns: Number(env("DOC_INTEL_MAX_TABULAR_COLUMNS", "200")),
   ocrMaxPixels: 40_000_000,
   sessionTtlHours: Number(env("DOC_INTEL_SESSION_TTL_HOURS", "12")),
   sessionIdleMinutes: Number(env("DOC_INTEL_SESSION_IDLE_MINUTES", "30")),
   worker: {
-    enabled: env("DOC_INTEL_EMBEDDED_WORKER", "true") !== "false",
+    enabled: env("DOC_INTEL_EMBEDDED_WORKER", process.env.VERCEL ? "false" : "true") !== "false",
     pollMs: Number(env("DOC_INTEL_WORKER_POLL_MS", "1000")),
     leaseMs: Number(env("DOC_INTEL_WORKER_LEASE_MS", "60000")),
     heartbeatMs: Number(env("DOC_INTEL_WORKER_HEARTBEAT_MS", "10000")),
@@ -85,11 +100,27 @@ export const config = {
     openai: openaiConfig,
   },
   security: {
-    allowedMime: ["application/pdf", "image/png", "image/jpeg"],
+    allowedMime: [
+      "application/pdf",
+      "image/png",
+      "image/jpeg",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "text/csv",
+      "application/csv",
+      "application/vnd.ms-excel",
+      "text/tab-separated-values",
+      "text/plain",
+      "text/markdown",
+      "application/json",
+      "application/octet-stream",
+    ],
     maxPerOrgPendingDocs: 500,
     encryptionKey: env("DOC_INTEL_ENCRYPTION_KEY", ""),
     approvalSigningKey: env("DOC_INTEL_APPROVAL_SIGNING_KEY", ""),
     mfaRequiredForAdmins: env("DOC_INTEL_REQUIRE_MFA_FOR_ADMINS", "false") === "true",
+    allowMfaSkip: env("DOC_INTEL_ALLOW_MFA_SKIP", "false") === "true",
+    mfaSkipHours: Math.min(168, Math.max(1, Number(env("DOC_INTEL_MFA_SKIP_HOURS", "24")) || 24)),
     // Secure by default in production; explicitly false only for local HTTP development.
     cookieSecure: process.env.DOC_INTEL_COOKIE_SECURE === undefined
       ? process.env.NODE_ENV === "production"
@@ -101,6 +132,11 @@ export const config = {
       .filter(Boolean),
     maxBatchBytes: Number(env("DOC_INTEL_MAX_BATCH_MB", "100")) * 1024 * 1024,
     allowInsecureLoopback: env("DOC_INTEL_ALLOW_INSECURE_LOOPBACK", "false") === "true",
+  },
+  quotas: {
+    maxDocumentsPerMonth: Math.max(1, Number(env("DOC_INTEL_QUOTA_DOCS_PER_MONTH", "500")) || 500),
+    maxStorageBytes: Math.max(1, Number(env("DOC_INTEL_QUOTA_STORAGE_MB", "2048")) || 2048) * 1024 * 1024,
+    maxMembers: Math.max(1, Number(env("DOC_INTEL_QUOTA_MAX_MEMBERS", "20")) || 20),
   },
   buildId: env("DOC_INTEL_BUILD_ID", "1.0.0"),
 } as const;

@@ -64,7 +64,10 @@ export function evaluateRules(input: ValidationInput): ValidationIssue[] {
   const { schema, fields, pages } = input;
 
   // --- Structural / evidence integrity -------------------------------------------------
-  if (!schema) {
+  // CSV/TSV and spreadsheets without a matching schema are intentionally parsed as
+  // tabular data: that is a supported outcome, not a missing extraction schema.
+  const intentionalTabular = !schema && !input.classificationAbstained && input.document.category === "tabular";
+  if (!schema && !intentionalTabular) {
     issues.push({
       ruleCode: "DOC-CLASS-001",
       severity: "warning",
@@ -93,30 +96,33 @@ export function evaluateRules(input: ValidationInput): ValidationIssue[] {
 
   for (const field of fields) {
     if (field.method === "human") continue;
-    if (field.evidenceStatus === "unsupported") {
-      issues.push({
-        ruleCode: "DOC-EVID-002",
-        severity: "error",
-        fieldPath: field.path,
-        message: `No verifiable source evidence for "${field.label}"; the value cannot be approved`,
-        passed: false,
-      });
-    } else if (field.evidenceStatus === "none") {
-      issues.push({
-        ruleCode: "DOC-EVID-003",
-        severity: "warning",
-        fieldPath: field.path,
-        message: `Field "${field.label}" has no evidence reference`,
-        passed: false,
-      });
-    } else if (field.evidenceStatus === "weak") {
-      issues.push({
-        ruleCode: "DOC-EVID-001",
-        severity: "warning",
-        fieldPath: field.path,
-        message: `Evidence for "${field.label}" is weak (low OCR confidence or value not inside the quoted snippet)`,
-        passed: false,
-      });
+    const hasValue = field.normalizedValue !== null && field.normalizedValue !== undefined;
+    if (hasValue) {
+      if (field.evidenceStatus === "unsupported") {
+        issues.push({
+          ruleCode: "DOC-EVID-002",
+          severity: "error",
+          fieldPath: field.path,
+          message: `No verifiable source evidence for "${field.label}"; the value cannot be approved`,
+          passed: false,
+        });
+      } else if (field.evidenceStatus === "none") {
+        issues.push({
+          ruleCode: "DOC-EVID-003",
+          severity: "warning",
+          fieldPath: field.path,
+          message: `Field "${field.label}" has no evidence reference`,
+          passed: false,
+        });
+      } else if (field.evidenceStatus === "weak") {
+        issues.push({
+          ruleCode: "DOC-EVID-001",
+          severity: "warning",
+          fieldPath: field.path,
+          message: `Evidence for "${field.label}" is weak (low OCR confidence or value not inside the quoted snippet)`,
+          passed: false,
+        });
+      }
     }
     if (field.validationStatus === "invalid") {
       issues.push({
@@ -164,6 +170,7 @@ export function evaluateRules(input: ValidationInput): ValidationIssue[] {
   if (schema?.documentType === "invoice") {
     const total = num(fields, "total_amount");
     const subtotal = num(fields, "subtotal");
+    const discount = num(fields, "discount_amount") ?? 0;
     const tax = num(fields, "tax_amount");
     const otherCharges = num(fields, "other_charges") ?? 0;
     const currency = str(fields, "currency");
@@ -174,18 +181,26 @@ export function evaluateRules(input: ValidationInput): ValidationIssue[] {
     if (total !== null && total <= 0) {
       issues.push({ ruleCode: "INV-TOTAL-001", severity: "error", fieldPath: "total_amount", message: "Invoice total must be greater than zero", passed: false });
     }
-    const expectedTotal = subtotal !== null && tax !== null ? subtotal + tax + otherCharges : null;
+    const totalsBeforeDiscount = subtotal !== null && tax !== null ? subtotal + tax + otherCharges : null;
+    const totalsAfterDiscount = subtotal !== null && tax !== null ? subtotal - discount + tax + otherCharges : null;
+    const expectedTotal = totalsBeforeDiscount !== null && total !== null && near(totalsBeforeDiscount, total, 0.02)
+      ? totalsBeforeDiscount
+      : totalsAfterDiscount;
     if (total !== null && expectedTotal !== null && !near(expectedTotal, total, 0.02)) {
       issues.push({
         ruleCode: "INV-TOTAL-002",
         severity: "error",
         fieldPath: "total_amount",
-        message: `Subtotal ${subtotal} + tax ${tax}${otherCharges ? ` + other charges ${otherCharges}` : ""} = ${expectedTotal.toFixed(2)} does not equal total ${total.toFixed(2)}`,
+        message: `Subtotal ${subtotal}${discount ? ` - discount ${discount}` : ""} + tax ${tax}${otherCharges ? ` + other charges ${otherCharges}` : ""} does not reconcile with total ${total.toFixed(2)}`,
         passed: false,
-        details: { subtotal, tax, otherCharges, total },
+        details: { subtotal, discount, tax, otherCharges, total },
       });
     } else if (total !== null && subtotal !== null && tax === null) {
-      issues.push({ ruleCode: "INV-TOTAL-003", severity: "warning", fieldPath: "tax_amount", message: "Tax amount missing; total cannot be reconciled", passed: false });
+      const noTaxBefore = subtotal + otherCharges;
+      const noTaxAfter = subtotal - discount + otherCharges;
+      if (!near(noTaxBefore, total, 0.02) && !near(noTaxAfter, total, 0.02)) {
+        issues.push({ ruleCode: "INV-TOTAL-003", severity: "warning", fieldPath: "tax_amount", message: "Tax amount missing; total cannot be reconciled", passed: false });
+      }
     }
 
     const lineAmounts = fields.filter((f) => /^line_items\[\d+\]\.amount$/.test(f.path) && typeof f.normalizedValue === "number");
@@ -206,13 +221,26 @@ export function evaluateRules(input: ValidationInput): ValidationIssue[] {
       const idx = /\[(\d+)\]/.exec(line.path)?.[1];
       const qty = num(fields, `line_items[${idx}].quantity`);
       const unit = num(fields, `line_items[${idx}].unit_price`);
+      const lineDiscount = num(fields, `line_items[${idx}].discount`);
+      const lineDiscountPercent = num(fields, `line_items[${idx}].discount_percent`);
       const amount = line.normalizedValue as number;
-      if (qty !== null && unit !== null && typeof amount === "number" && !near(qty * unit, amount, 0.02)) {
+      let expected = qty !== null && unit !== null ? qty * unit : null;
+      if (expected !== null && lineDiscountPercent !== null) expected *= 1 - lineDiscountPercent / 100;
+      else if (expected !== null && lineDiscount !== null) {
+        // Some invoices print a per-unit rebate column rather than the extended line discount.
+        const totalDiscountForm = expected - lineDiscount;
+        const perUnitForm = qty !== null ? qty * (unit! - lineDiscount) : expected;
+        expected = near(perUnitForm, amount, 0.02) && !near(totalDiscountForm, amount, 0.02) ? perUnitForm : totalDiscountForm;
+      }
+      if (expected !== null && typeof amount === "number" && !near(expected, amount, 0.02)) {
+        const discountNote = lineDiscountPercent !== null
+          ? ` (after ${lineDiscountPercent}% discount)`
+          : lineDiscount !== null ? ` (after discount ${lineDiscount})` : "";
         issues.push({
           ruleCode: "INV-LINE-001",
           severity: "warning",
           fieldPath: line.path,
-          message: `Line ${Number(idx) + 1}: ${qty} × ${unit} = ${(qty * unit).toFixed(2)} does not match amount ${amount.toFixed(2)}`,
+          message: `Line ${Number(idx) + 1}: ${qty} × ${unit}${discountNote} = ${expected.toFixed(2)} does not match amount ${amount.toFixed(2)}`,
           passed: false,
         });
       }
@@ -245,6 +273,27 @@ export function evaluateRules(input: ValidationInput): ValidationIssue[] {
         passed: false,
         details: input.duplicateInvoice,
       });
+    }
+  }
+
+  if (schema?.documentType === "purchase_order") {
+    const total = num(fields, "total_amount");
+    const subtotal = num(fields, "subtotal");
+    const discount = num(fields, "discount_amount") ?? 0;
+    const tax = num(fields, "tax_amount");
+    const otherCharges = num(fields, "other_charges") ?? 0;
+    if (total !== null && subtotal !== null && tax !== null) {
+      const expected = subtotal - discount + tax + otherCharges;
+      if (!near(expected, total, 0.02)) {
+        issues.push({
+          ruleCode: "PO-TOTAL-001",
+          severity: "error",
+          fieldPath: "total_amount",
+          message: `Subtotal ${subtotal}${discount ? ` - discount ${discount}` : ""} + tax ${tax}${otherCharges ? ` + other charges ${otherCharges}` : ""} = ${expected.toFixed(2)} does not equal total ${total.toFixed(2)}`,
+          passed: false,
+          details: { subtotal, discount, tax, otherCharges, total },
+        });
+      }
     }
   }
 
@@ -302,9 +351,11 @@ export function passedChecks(input: ValidationInput): ValidationIssue[] {
       (path) => !fields.some((f) => f.path === path && f.normalizedValue !== null && f.normalizedValue !== undefined),
     );
     if (!missing.length) ok("DOC-REQ-001", `All ${required.length} required document fields were extracted`);
+  } else if (input.document.category === "tabular" && !input.classificationAbstained) {
+    ok("DOC-CLASS-001", "Tabular source parsed directly as rows and columns; no extraction schema is required");
   }
 
-  const autoFields = fields.filter((f) => f.method !== "human");
+  const autoFields = fields.filter((f) => f.method !== "human" && f.normalizedValue !== null && f.normalizedValue !== undefined);
   if (autoFields.length) {
     if (!autoFields.some((f) => f.validationStatus === "invalid")) {
       ok("DOC-STRUCT-001", `All ${autoFields.length} extracted values matched their declared schema type`);
@@ -325,9 +376,10 @@ export function passedChecks(input: ValidationInput): ValidationIssue[] {
 
     if (total !== null && total > 0) ok("INV-TOTAL-001", "Invoice total is greater than zero");
     if (total !== null && subtotal !== null && tax !== null) {
-      const expected = subtotal + tax + otherCharges;
-      if (near(expected, total, 0.02)) {
-        ok("INV-TOTAL-002", `Totals reconcile: ${subtotal} + tax ${tax}${otherCharges ? ` + other charges ${otherCharges}` : ""} = ${total.toFixed(2)}`);
+      const beforeDiscount = subtotal + tax + otherCharges;
+      const afterDiscount = subtotal + tax + otherCharges - (num(fields, "discount_amount") ?? 0);
+      if (near(beforeDiscount, total, 0.02) || near(afterDiscount, total, 0.02)) {
+        ok("INV-TOTAL-002", `Totals reconcile to ${total.toFixed(2)}`);
       }
     }
     const lineAmounts = fields.filter((f) => /^line_items\[\d+\]\.amount$/.test(f.path) && typeof f.normalizedValue === "number");
@@ -343,10 +395,19 @@ export function passedChecks(input: ValidationInput): ValidationIssue[] {
       const idx = /\[(\d+)\]/.exec(line.path)?.[1];
       const qty = num(fields, `line_items[${idx}].quantity`);
       const unit = num(fields, `line_items[${idx}].unit_price`);
+      const lineDiscount = num(fields, `line_items[${idx}].discount`);
+      const lineDiscountPercent = num(fields, `line_items[${idx}].discount_percent`);
       const amount = line.normalizedValue;
       if (qty !== null && unit !== null && typeof amount === "number") {
         checkedLines++;
-        if (near(qty * unit, amount, 0.02)) reconciledLines++;
+        let expected = qty * unit;
+        if (lineDiscountPercent !== null) expected *= 1 - lineDiscountPercent / 100;
+        else if (lineDiscount !== null) {
+          const totalForm = expected - lineDiscount;
+          const perUnitForm = qty * (unit - lineDiscount);
+          expected = near(perUnitForm, amount, 0.02) && !near(totalForm, amount, 0.02) ? perUnitForm : totalForm;
+        }
+        if (near(expected, amount, 0.02)) reconciledLines++;
       }
     }
     if (checkedLines > 0 && reconciledLines === checkedLines) {

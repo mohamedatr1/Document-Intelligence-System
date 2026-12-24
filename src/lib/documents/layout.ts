@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { TablePreview } from "./table";
 
 export type NormalizedBox = { x: number; y: number; w: number; h: number };
 
@@ -24,15 +25,17 @@ export type PageText = {
   pageNo: number;
   width: number; // in points
   height: number;
-  source: "pdf_text" | "ocr" | "empty";
+  source: "pdf_text" | "ocr" | "empty" | "tabular";
   text: string;
   lines: TextLine[];
   confidence?: number;
+  /** Structured table preview for direct tabular parses (XLSX, CSV, TSV). */
+  table?: TablePreview;
 };
 
 export type DocText = {
   pages: PageText[];
-  textSource: "pdf_text" | "ocr" | "mixed" | "empty";
+  textSource: "pdf_text" | "ocr" | "mixed" | "empty" | "tabular";
   fullText: string;
 };
 

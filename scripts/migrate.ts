@@ -1,6 +1,5 @@
-import { migrate } from "../src/lib/db/schema";
-import { db } from "../src/lib/db/client";
-import { config } from "../src/lib/config";
+import { closeDb, migrate } from "../src/lib/db/client";
 
-const result = migrate(db);
-console.log(JSON.stringify({ event: "migrated", applied: result.applied, current: result.current, dbPath: config.dbPath }, null, 2));
+const result = await migrate();
+console.log(JSON.stringify({ event: "migrated", current: result.current, database: "postgres" }, null, 2));
+await closeDb();

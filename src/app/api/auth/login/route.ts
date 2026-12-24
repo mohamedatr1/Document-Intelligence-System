@@ -13,12 +13,12 @@ export async function POST(request: Request) {
     if (!body.email || !body.password || body.email.length > 254) {
       return NextResponse.json({ error: { code: "validation_failed", message: "Email and password are required" } }, { status: 422 });
     }
-    rateLimit(`login:${ip}:${body.email.toLowerCase().slice(0, 254)}`, config.rateLimits.loginMaxAttempts, config.rateLimits.loginWindowMs);
-    const user = one<{ org_id: string }>("SELECT org_id FROM users WHERE lower(email) = lower(?)", body.email.trim());
+    await rateLimit(`login:${ip}:${body.email.toLowerCase().slice(0, 254)}`, config.rateLimits.loginMaxAttempts, config.rateLimits.loginWindowMs);
+    const user = await one<{ org_id: string }>("SELECT org_id FROM users WHERE lower(email) = lower(?)", body.email.trim());
     try {
       const session = await login(body.email, body.password, ip, request.headers.get("user-agent") ?? undefined);
       if (user) {
-        recordAudit({
+        await recordAudit({
           orgId: user.org_id,
           actor: { type: "user", id: null },
           action: "auth.login_succeeded",
@@ -32,7 +32,7 @@ export async function POST(request: Request) {
       return res;
     } catch (err) {
       if (user) {
-        recordAudit({
+        await recordAudit({
           orgId: user.org_id,
           actor: { type: "user", id: null },
           action: "auth.login_failed",

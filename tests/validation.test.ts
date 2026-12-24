@@ -195,6 +195,24 @@ describe("business validation rules", () => {
 });
 
 describe("evidence association", () => {
+  function pageWithText(text: string): PageText {
+    return {
+      ...pages[0],
+      text,
+      lines: [{
+        text, start: 0, end: text.length, bbox: { x: 0.1, y: 0.2, w: 0.8, h: 0.02 },
+        spans: [{ text, start: 0, end: text.length, bbox: { x: 0.1, y: 0.2, w: 0.8, h: 0.02 } }],
+      }],
+    };
+  }
+
+  function statusFor(value: unknown, snippet: string) {
+    return associateEvidence([pageWithText(snippet)], {
+      path: "total_amount", value,
+      evidence: { snippet, method: "model" },
+    }, { providerIsModel: true }).status;
+  }
+
   it("derives the page and box from our own text layer", () => {
     const proposal: FieldProposal = {
       path: "total_amount",
@@ -337,5 +355,28 @@ describe("evidence association", () => {
       evidence: { snippet: text, method: "model" },
     }, { providerIsModel: true });
     expect(result.status).toBe("weak");
+  });
+
+  it("requires a numeric token to match the printed scale and grouping", () => {
+    // A bare prefix of a decimal or grouped amount is not the same value.
+    expect(statusFor(100, "Subtotal: 100.50 EUR")).toBe("weak");
+    expect(statusFor(100, "Subtotal: 100,50 EUR")).toBe("weak");
+    expect(statusFor(100, "Subtotal: 1,100.00 EUR")).toBe("weak");
+    expect(statusFor(100, "Subtotal: 1 100,00 EUR")).toBe("weak");
+    // A non-integer value must not degrade to a truncated integer match.
+    expect(statusFor(100.5, "Subtotal: 100 EUR")).toBe("weak");
+
+    expect(statusFor(100, "Total: 100.00 EUR")).toBe("supported");
+    expect(statusFor(100, "Total: 100,00 EUR")).toBe("supported");
+    expect(statusFor(100.5, "Total: 100.5 EUR")).toBe("supported");
+    expect(statusFor(100.5, "Total: 100,50 EUR")).toBe("supported");
+    expect(statusFor(1100, "Subtotal: 1,100.00 EUR")).toBe("supported");
+    expect(statusFor(1100, "Subtotal: 1 100,00 EUR")).toBe("supported");
+  });
+
+  it("does not accept a sign-flipped number as evidence", () => {
+    expect(statusFor(100, "Credit: -100.00 EUR")).toBe("weak");
+    expect(statusFor(-100, "Credit: 100.00 EUR")).toBe("weak");
+    expect(statusFor(-100, "Credit: -100.00 EUR")).toBe("supported");
   });
 });

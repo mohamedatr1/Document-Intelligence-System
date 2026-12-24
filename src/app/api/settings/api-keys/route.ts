@@ -31,11 +31,11 @@ export async function POST(request: Request) {
     const expiresAt = expiresInDays ? new Date(Date.now() + expiresInDays * 24 * 3600_000).toISOString() : null;
     const token = `di_${randomToken(24)}`;
     const id = newId("key");
-    run(
+    await run(
       "INSERT INTO api_keys (id, org_id, name, key_hash, prefix, scopes, expires_at, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
       id, user.orgId, name, sha256Hex(token), token.slice(0, 10), scopes.join(","), expiresAt, user.id, nowIso(),
     );
-    recordAudit({
+    await recordAudit({
       orgId: user.orgId,
       actor: { type: "user", id: user.id },
       action: "api_key.created",

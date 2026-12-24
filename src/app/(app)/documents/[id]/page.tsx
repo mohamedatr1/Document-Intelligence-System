@@ -8,6 +8,7 @@ import { one } from "@/lib/db/client";
 import { Card, PageHeader, formatBytes, formatDateTime, formatPercent } from "@/components/ui";
 import { StatusBadge, humanize } from "@/components/status-badge";
 import { ReviewWorkspace } from "@/components/review-workspace";
+import type { TablePreview } from "@/lib/documents/table";
 import { DocumentActions } from "@/components/document-actions";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { safeJsonParse } from "@/lib/util";
@@ -31,24 +32,25 @@ export default async function DocumentPage(props: {
   const tab = typeof sp.tab === "string" && TABS.some(([k]) => k === sp.tab) ? sp.tab : "review";
   const fieldParam = typeof sp.field === "string" ? sp.field : undefined;
 
-  const detail = getDocumentDetail(user.orgId, id);
+  const detail = await getDocumentDetail(user.orgId, id);
   if (!detail) notFound();
 
   const { doc, currentVersion, run, pages, fields, validations, decisions, approvals, audit, versions, runs } = detail;
-  const readiness = approvalReadiness(user.orgId, doc.id);
-  const jobs = listDocJobs(user.orgId, doc.id);
+  const readiness = await approvalReadiness(user.orgId, doc.id);
+  const jobs = await listDocJobs(user.orgId, doc.id);
   const activeRun = runs.find((r) => r.status === "queued" || r.status === "running");
   const canReview = roleAtLeast(user.role, "reviewer");
   const canAdmin = roleAtLeast(user.role, "admin");
 
-  const uploader = one<{ name: string }>("SELECT name FROM users WHERE id = ?", doc.created_by);
-  const approver = doc.approved_by ? one<{ name: string }>("SELECT name FROM users WHERE id = ?", doc.approved_by) : undefined;
-  const classification = run?.classification_json ? safeJsonParse<{ confidence?: number; abstained?: boolean; candidates?: { category: string; score: number; evidence: string[] }[] }>(run.classification_json, {}) : null;
+  const uploader = await one<{ name: string }>("SELECT name FROM users WHERE id = ?", doc.created_by);
+  const approver = doc.approved_by ? await one<{ name: string }>("SELECT name FROM users WHERE id = ?", doc.approved_by) : undefined;
+  const classification = run?.classification_json ? safeJsonParse<{ confidence?: number; abstained?: boolean; requestedCategory?: string | null; candidates?: { category: string; score: number; evidence: string[] }[] }>(run.classification_json, {}) : null;
+  const manualCategory = Boolean(classification?.requestedCategory && classification.requestedCategory === doc.category);
   const latestApproval = approvals.find((a) => !a.revoked_at);
   const failedValidations = validations.filter((v) => !v.passed);
   const passedValidations = validations.filter((v) => v.passed);
   const jobAttempts = tab === "history"
-    ? listJobAttemptsForJobs(jobs.filter((j) => ["failed", "dead", "done"].includes(j.status)).map((j) => j.id))
+    ? await listJobAttemptsForJobs(jobs.filter((j) => ["failed", "dead", "done"].includes(j.status)).map((j) => j.id))
     : new Map<string, { attempt_no: number; status: string; error: string | null; started_at: string; finished_at: string | null; duration_ms: number | null; worker_id: string }[]>();
 
   return (
@@ -76,7 +78,7 @@ export default async function DocumentPage(props: {
         <div className="card p-3">
           <p className="text-[0.66rem] uppercase tracking-wider text-ink-400">Classification</p>
           <p className="mt-1 text-[0.9rem] font-medium capitalize">{doc.category ?? "unknown"}</p>
-          <p className="text-[0.72rem] text-ink-500">{doc.category_confidence !== null ? `confidence ${formatPercent(doc.category_confidence, 0)}` : "classifier abstained"}</p>
+          <p className="text-[0.72rem] text-ink-500">{manualCategory ? "manually assigned on reprocess" : doc.category_confidence !== null ? `confidence ${formatPercent(doc.category_confidence, 0)}` : "classifier abstained"}</p>
         </div>
         <div className="card p-3">
           <p className="text-[0.66rem] uppercase tracking-wider text-ink-400">Version</p>
@@ -132,7 +134,7 @@ export default async function DocumentPage(props: {
         <ReviewWorkspace
           docId={doc.id}
           versionId={currentVersion?.id ?? ""}
-          pages={pages.map((p) => ({ pageNo: p.page_no, width: p.width, height: p.height, textSource: p.text_source, ocrConfidence: p.ocr_confidence }))}
+          pages={pages.map((p) => ({ pageNo: p.page_no, width: p.width, height: p.height, textSource: p.text_source, ocrConfidence: p.ocr_confidence, text: p.text, hasImage: Boolean(p.image_blob_id), table: p.table_json ? safeJsonParse<TablePreview | null>(p.table_json, null) : null }))}
           fields={fields.map((f) => ({
             id: f.id,
             path: f.field_path,

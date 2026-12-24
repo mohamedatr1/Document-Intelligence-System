@@ -1,6 +1,3 @@
-import type { DatabaseSync } from "node:sqlite";
-import { config } from "../config";
-
 export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
   {
     version: 1,
@@ -55,7 +52,7 @@ CREATE TABLE documents (
   original_filename TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('uploaded','processing','needs_review','reviewed','approved','failed','deleted')),
   category TEXT,
-  category_confidence REAL,
+  category_confidence DOUBLE PRECISION,
   current_version_id TEXT,
   duplicate_of_document_id TEXT REFERENCES documents(id),
   created_by TEXT NOT NULL REFERENCES users(id),
@@ -92,13 +89,13 @@ CREATE TABLE pages (
   org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
   document_version_id TEXT NOT NULL REFERENCES document_versions(id) ON DELETE CASCADE,
   page_no INTEGER NOT NULL,
-  width REAL NOT NULL,
-  height REAL NOT NULL,
+  width DOUBLE PRECISION NOT NULL,
+  height DOUBLE PRECISION NOT NULL,
   text_source TEXT NOT NULL CHECK (text_source IN ('pdf_text','ocr','empty','mixed')),
   text TEXT NOT NULL DEFAULT '',
   lines_json TEXT NOT NULL DEFAULT '[]',
   char_count INTEGER NOT NULL DEFAULT 0,
-  ocr_confidence REAL,
+  ocr_confidence DOUBLE PRECISION,
   image_blob_id TEXT REFERENCES blobs(id),
   created_at TEXT NOT NULL,
   UNIQUE (document_version_id, page_no)
@@ -204,7 +201,7 @@ CREATE TABLE extraction_runs (
   diagnostics_json TEXT,
   tokens_in INTEGER,
   tokens_out INTEGER,
-  cost_usd REAL,
+  cost_usd DOUBLE PRECISION,
   latency_ms INTEGER,
   input_hash TEXT,
   created_at TEXT NOT NULL,
@@ -228,7 +225,7 @@ CREATE TABLE extracted_fields (
   value_json TEXT,
   normalized_text TEXT,
   normalized_json TEXT,
-  confidence REAL,
+  confidence DOUBLE PRECISION,
   method TEXT NOT NULL CHECK (method IN ('rule','model','ocr','human','derived')),
   evidence_status TEXT NOT NULL CHECK (evidence_status IN ('supported','weak','unsupported','none')),
   validation_status TEXT NOT NULL CHECK (validation_status IN ('valid','invalid','warning','unvalidated')),
@@ -254,7 +251,7 @@ CREATE TABLE field_evidence (
   char_end INTEGER,
   source_kind TEXT NOT NULL CHECK (source_kind IN ('pdf_text','ocr','model_quote')),
   method TEXT NOT NULL,
-  confidence REAL,
+  confidence DOUBLE PRECISION,
   verified INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
@@ -330,7 +327,7 @@ CREATE TABLE metric_events (
   id TEXT PRIMARY KEY,
   org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
-  value REAL NOT NULL,
+  value DOUBLE PRECISION NOT NULL,
   unit TEXT NOT NULL DEFAULT 'count',
   labels_json TEXT,
   created_at TEXT NOT NULL
@@ -368,7 +365,7 @@ CREATE TABLE evaluation_cases (
   status TEXT NOT NULL CHECK (status IN ('passed','failed','error','skipped')),
   error TEXT,
   latency_ms INTEGER,
-  evidence_support_rate REAL,
+  evidence_support_rate DOUBLE PRECISION,
   created_at TEXT NOT NULL
 );
 CREATE INDEX idx_evalcases_run ON evaluation_cases(eval_run_id);
@@ -469,6 +466,7 @@ CREATE TABLE rate_limits (
 );
 CREATE INDEX idx_rate_limits_updated ON rate_limits(updated_at);
 CREATE TABLE audit_anchors (
+  seq BIGINT GENERATED ALWAYS AS IDENTITY,
   id TEXT PRIMARY KEY,
   org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
   event_id TEXT NOT NULL,
@@ -477,29 +475,74 @@ CREATE TABLE audit_anchors (
   created_at TEXT NOT NULL
 );
 CREATE INDEX idx_audit_anchors_org ON audit_anchors(org_id, created_at);
+CREATE INDEX idx_audit_anchors_seq ON audit_anchors(org_id, seq);
+`,
+  },
+  {
+    version: 5,
+    name: "evaluation-report-json",
+    sql: /* sql */ `
+ALTER TABLE evaluation_runs ADD COLUMN report_json TEXT;
+`,
+  },
+  {
+    version: 6,
+    name: "account-registration-password-reset-mfa-skip",
+    sql: /* sql */ `
+CREATE UNIQUE INDEX idx_users_email_lower_unique ON users (lower(email));
+ALTER TABLE sessions ADD COLUMN mfa_enrollment_skipped INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE password_reset_tokens (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL,
+  requested_ip TEXT
+);
+CREATE INDEX idx_password_reset_user ON password_reset_tokens(user_id);
+CREATE INDEX idx_password_reset_expires ON password_reset_tokens(expires_at);
+`,
+  },
+  {
+    version: 7,
+    name: "email-verification-and-mfa-skip-window",
+    sql: /* sql */ `
+ALTER TABLE users ADD COLUMN email_verified_at TEXT;
+ALTER TABLE users ADD COLUMN mfa_skip_expires_at TEXT;
+UPDATE users SET email_verified_at = created_at WHERE email_verified_at IS NULL;
+CREATE TABLE email_verification_tokens (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL,
+  requested_ip TEXT
+);
+CREATE INDEX idx_email_verification_user ON email_verification_tokens(user_id);
+CREATE INDEX idx_email_verification_expires ON email_verification_tokens(expires_at);
+`,
+  },
+  {
+    version: 8,
+    name: "tabular-documents-and-office-support",
+    sql: /* sql */ `
+ALTER TABLE pages DROP CONSTRAINT pages_text_source_check;
+ALTER TABLE pages ADD CONSTRAINT pages_text_source_check CHECK (text_source IN ('pdf_text','ocr','empty','mixed','tabular'));
+INSERT INTO document_categories (id, org_id, key, label, schema_key, rules, is_active, created_at)
+SELECT 'cat_tabular_global', NULL, 'tabular', 'Tabular data', NULL, '{}', 1, now()::text
+WHERE NOT EXISTS (SELECT 1 FROM document_categories WHERE org_id IS NULL AND key = 'tabular');
+`,
+  },
+  {
+    version: 9,
+    name: "tabular-table-preview",
+    sql: /* sql */ `
+ALTER TABLE pages ADD COLUMN table_json TEXT;
 `,
   },
 ];
 
-export function migrate(db_: DatabaseSync): { applied: number[]; current: number } {
-  db_.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`);
-  const applied: number[] = [];
-  for (const migration of MIGRATIONS) {
-    const row = db_.prepare("SELECT version FROM schema_migrations WHERE version = ?").get(migration.version) as { version: number } | undefined;
-    if (row) continue;
-    db_.exec("BEGIN");
-    try {
-      db_.exec(migration.sql);
-      db_.prepare("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)").run(migration.version, migration.name, new Date().toISOString());
-      db_.exec("COMMIT");
-      applied.push(migration.version);
-    } catch (err) {
-      db_.exec("ROLLBACK");
-      throw err;
-    }
-  }
-  const current = (db_.prepare("SELECT MAX(version) v FROM schema_migrations").get() as { v: number | null }).v ?? 0;
-  return { applied, current };
-}
-
-export const DB_PATH = config.dbPath;

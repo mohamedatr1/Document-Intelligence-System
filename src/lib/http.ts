@@ -1,7 +1,7 @@
 import { AppError, errors } from "./errors";
 import { config } from "./config";
 import { log } from "./observability/logging";
-import { one, run, withTransaction } from "./db/client";
+import { one, run } from "./db/client";
 
 export function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return Response.json(data, { status, headers });
@@ -23,7 +23,7 @@ export function assertSameOrigin(request: Request): void {
   const origin = request.headers.get("origin");
   const secFetchSite = request.headers.get("sec-fetch-site");
   if (!origin) {
-    if (secFetchSite === "same-origin" || secFetchSite === "same-site" || process.env.NODE_ENV !== "production") return;
+    if (secFetchSite === "same-origin" || process.env.NODE_ENV !== "production") return;
     throw errors.forbidden("Missing Origin header");
   }
   const normalizedOrigin = origin.replace(/\/$/, "");
@@ -58,42 +58,36 @@ export function assertContentLength(request: Request, maxBytes: number): void {
 }
 
 /**
- * Durable fixed-window rate limiter persisted in SQLite.
- * Shared across processes and restarts (single-host deployment contract).
+ * Durable fixed-window rate limiter persisted in Postgres.
+ * A single atomic upsert increments the bucket so concurrent bursts cannot lose updates.
  */
-export function rateLimit(key: string, limit: number, windowMs: number): void {
+export async function rateLimit(key: string, limit: number, windowMs: number): Promise<void> {
   const boundedKey = key.slice(0, 160);
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
   const windowStart = new Date(Math.floor(now / windowMs) * windowMs).toISOString();
 
-  const result = withTransaction(() => {
-    const row = one<{ count: number; window_start: string }>(
-      "SELECT count, window_start FROM rate_limits WHERE bucket_key = ?",
-      boundedKey,
-    );
-    if (!row || row.window_start !== windowStart) {
-      run(
-        `INSERT INTO rate_limits (bucket_key, window_start, count, updated_at)
-         VALUES (?,?,1,?)
-         ON CONFLICT(bucket_key) DO UPDATE SET window_start=excluded.window_start, count=1, updated_at=excluded.updated_at`,
-        boundedKey, windowStart, nowIso,
-      );
-      return { count: 1, resetAt: now + windowMs };
-    }
-    const count = row.count + 1;
-    run("UPDATE rate_limits SET count=?, updated_at=? WHERE bucket_key=?", count, nowIso, boundedKey);
-    return { count, resetAt: new Date(row.window_start).getTime() + windowMs };
-  });
-
-  if (result.count > limit) {
-    throw new AppError(`Rate limit exceeded; retry in ${Math.max(1, Math.ceil((result.resetAt - now) / 1000))}s`, 429, "rate_limited");
+  const row = await one<{ count: number; window_start: string }>(
+    `INSERT INTO rate_limits (bucket_key, window_start, count, updated_at)
+     VALUES (?,?,1,?)
+     ON CONFLICT (bucket_key) DO UPDATE SET
+       count = CASE WHEN rate_limits.window_start = EXCLUDED.window_start THEN rate_limits.count + 1 ELSE 1 END,
+       window_start = EXCLUDED.window_start,
+       updated_at = EXCLUDED.updated_at
+     RETURNING count, window_start`,
+    boundedKey, windowStart, nowIso,
+  );
+  const count = row?.count ?? 1;
+  if (count > limit) {
+    const windowStarted = row?.window_start ?? windowStart;
+    const resetAt = new Date(windowStarted).getTime() + windowMs;
+    throw new AppError(`Rate limit exceeded; retry in ${Math.max(1, Math.ceil((resetAt - now) / 1000))}s`, 429, "rate_limited");
   }
 }
 
-export function pruneRateLimits(olderThanMs = 24 * 3600_000): number {
+export async function pruneRateLimits(olderThanMs = 24 * 3600_000): Promise<number> {
   const cutoff = new Date(Date.now() - olderThanMs).toISOString();
-  return run("DELETE FROM rate_limits WHERE updated_at < ?", cutoff).changes;
+  return (await run("DELETE FROM rate_limits WHERE updated_at < ?", cutoff)).changes;
 }
 
 export async function readJson<T>(request: Request, maxBytes = 1_000_000): Promise<T> {

@@ -14,26 +14,27 @@ export const dynamic = "force-dynamic";
 
 export default async function OverviewPage() {
   const user = await requirePageUser();
-  const kpis = documentKpis(user.orgId);
-  const queue = queueStats(user.orgId);
+  const kpis = await documentKpis(user.orgId);
+  const queue = await queueStats(user.orgId);
   const provider = providerStatus();
-  const workers = roleAtLeast(user.role, "admin") ? listWorkers(user.orgId) : [];
-  const backlog = listDocuments(user.orgId, { status: "needs_review", limit: 6 });
-  const recent = listDocuments(user.orgId, { limit: 8 });
-  const stages = recentStageDurations(user.orgId);
-  const providerFailures = providerFailureCount(user.orgId);
-  const evalOrg = one<{ id: string }>("SELECT id FROM orgs WHERE slug = 'eval-lab'");
+  const workers = roleAtLeast(user.role, "admin") ? await listWorkers(user.orgId) : [];
+  const backlog = await listDocuments(user.orgId, { status: "needs_review", limit: 6 });
+  const recent = await listDocuments(user.orgId, { limit: 8 });
+  const stages = await recentStageDurations(user.orgId);
+  const providerFailures = await providerFailureCount(user.orgId);
+  const evalOrg = await one<{ id: string }>("SELECT id FROM orgs WHERE slug = 'eval-lab'");
   const lastEval = roleAtLeast(user.role, "admin") && evalOrg
-    ? one<{ id: string; metrics_json: string | null; started_at: string }>(
+    ? await one<{ id: string; metrics_json: string | null; started_at: string }>(
       "SELECT id, metrics_json, started_at FROM evaluation_runs WHERE org_id = ? ORDER BY started_at DESC LIMIT 1",
       evalOrg.id,
     )
-    : one<{ id: string; metrics_json: string | null; started_at: string }>(
+    : await one<{ id: string; metrics_json: string | null; started_at: string }>(
       "SELECT id, metrics_json, started_at FROM evaluation_runs WHERE org_id = ? ORDER BY started_at DESC LIMIT 1",
       user.orgId,
     );
+  const backlogRuns = new Map(await Promise.all(backlog.rows.map(async (doc) => [doc.id, await latestRun(user.orgId, doc.id)] as const)));
   const evalMetrics = lastEval?.metrics_json ? safeJsonParse<{ fieldNormalizedAccuracy?: number; cases?: number }>(lastEval.metrics_json, {}) : null;
-  const reviewDecisions = all<{ id: string; action: string; created_at: string; reviewer_name: string | null; document_id: string; title: string }>(
+  const reviewDecisions = await all<{ id: string; action: string; created_at: string; reviewer_name: string | null; document_id: string; title: string }>(
     `SELECT r.id, r.action, r.created_at, u.name AS reviewer_name, r.document_id, d.title
      FROM review_decisions r LEFT JOIN users u ON u.id = r.reviewer_id JOIN documents d ON d.id = r.document_id
      WHERE r.org_id = ? ORDER BY r.created_at DESC LIMIT 5`,
@@ -77,7 +78,7 @@ export default async function OverviewPage() {
           ) : (
             <ul className="divide-y divide-ink-100">
               {backlog.rows.map((doc) => {
-                const run = latestRun(user.orgId, doc.id);
+                const run = backlogRuns.get(doc.id);
                 const classification = run?.classification_json ? safeJsonParse<{ confidence?: number }>(run.classification_json, {}) : null;
                 return (
                   <li key={doc.id} className="py-2.5">

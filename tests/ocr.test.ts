@@ -2,10 +2,37 @@ import { describe, expect, it } from "vitest";
 import { createCanvas } from "@napi-rs/canvas";
 import { inspectDocument } from "@/lib/documents/inspect";
 import { terminateOcrWorker, ocrLanguageDataAvailable } from "@/lib/documents/ocr";
+import { preprocessOcrImage } from "@/lib/documents/ocr-preprocess";
 
 describe("OCR pipeline", () => {
   it("has local language data available (no network needed)", () => {
     expect(ocrLanguageDataAvailable()).toBe(true);
+  });
+
+  it("prepares small scans for OCR but leaves clean high-resolution images untouched", async () => {
+    const small = createCanvas(500, 220);
+    const sctx = small.getContext("2d");
+    sctx.fillStyle = "#ffffff";
+    sctx.fillRect(0, 0, 500, 220);
+    sctx.fillStyle = "#000000";
+    sctx.font = "32px sans-serif";
+    sctx.fillText("INVOICE TOTAL 100", 30, 110);
+    const prepared = await preprocessOcrImage(small.toBuffer("image/png"), 500, 220);
+    expect(prepared.changed).toBe(true);
+    expect(prepared.upscaled).toBe(true);
+    expect(prepared.width).toBeGreaterThanOrEqual(900);
+
+    const clean = createCanvas(1400, 900);
+    const cctx = clean.getContext("2d");
+    cctx.fillStyle = "#ffffff";
+    cctx.fillRect(0, 0, 1400, 900);
+    cctx.fillStyle = "#000000";
+    cctx.font = "48px sans-serif";
+    cctx.fillText("CLEAN DIGITAL RENDER", 80, 200);
+    const cleanBytes = clean.toBuffer("image/png");
+    const unchanged = await preprocessOcrImage(cleanBytes, 1400, 900);
+    expect(unchanged.changed).toBe(false);
+    expect(unchanged.png).toBe(cleanBytes);
   });
 
   it("reads real text from a rendered image and returns coordinates", async () => {

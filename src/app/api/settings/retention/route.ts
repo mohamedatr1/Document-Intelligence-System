@@ -18,12 +18,12 @@ export async function POST(request: Request) {
     const body = await readJson<{ retentionDays?: number }>(request);
     const days = Number(body.retentionDays);
     if (!Number.isFinite(days) || days < 30 || days > 3650) throw errors.validation("Retention must be between 30 and 3650 days");
-    run(
+    await run(
       `INSERT INTO org_settings (org_id, key, value_json, updated_at) VALUES (?, 'retention', ?, ?)
        ON CONFLICT(org_id, key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
       user.orgId, JSON.stringify({ retentionDays: Math.round(days) }), nowIso(),
     );
-    recordAudit({ orgId: user.orgId, actor: { type: "user", id: user.id }, action: "settings.retention_updated", entityType: "org", entityId: user.orgId, metadata: { days } });
+    await recordAudit({ orgId: user.orgId, actor: { type: "user", id: user.id }, action: "settings.retention_updated", entityType: "org", entityId: user.orgId, metadata: { days } });
     return json({ ok: true, retentionDays: Math.round(days) });
   } catch (err) {
     return errorResponse(err);

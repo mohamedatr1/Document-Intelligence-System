@@ -11,7 +11,7 @@ export type CsvFieldRow = {
 export function csvEscape(value: unknown): string {
   let text = value === null || value === undefined ? "" : String(value);
   // Neutralise spreadsheet formula injection from untrusted document content.
-  if (/^\s*[=+@-]/.test(text) || /^[\t\r]/.test(text)) text = `'${text}`;
+  if (/^[\s\u0000-\u001f]*[=+@-]/.test(text) || /^[\t\r]/.test(text)) text = `'${text}`;
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
@@ -42,8 +42,10 @@ export function buildApprovedFieldsCsv(fields: CsvFieldRow[]): string {
   const rows = [header];
   for (const f of fields) {
     const ev = f.evidence[0];
-    const rawValue = csvFieldValue(f);
-    const valueCell = rawValue.startsWith('="') ? csvTextCell(rawValue) : csvEscape(rawValue);
+    const isGeneratedDate = f.data_type === "date"
+      && typeof f.currentValue === "string"
+      && /^\d{4}-\d{2}-\d{2}$/.test(f.currentValue);
+    const valueCell = isGeneratedDate ? csvTextCell(`="${f.currentValue}"`) : csvEscape(f.currentValue);
     rows.push([
       csvEscape(f.field_path),
       csvEscape(f.label),

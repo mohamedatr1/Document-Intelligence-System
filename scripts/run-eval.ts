@@ -1,5 +1,5 @@
 import { runEvaluation } from "../src/lib/evaluation/runner";
-import { db, one } from "../src/lib/db/client";
+import { closeDb, one } from "../src/lib/db/client";
 import { seed } from "../src/lib/db/seed";
 import { terminateOcrWorker } from "../src/lib/documents/ocr";
 import { config, providerStatus } from "../src/lib/config";
@@ -10,8 +10,8 @@ const provider = args.find((a) => a.startsWith("--provider="))?.split("=")[1] ??
 const filter = args.find((a) => a.startsWith("--case="))?.split("=")[1];
 
 await seed();
-const evalOrg = one<{ id: string }>("SELECT id FROM orgs WHERE slug = 'eval-lab'");
-const evalUser = one<{ id: string }>("SELECT id FROM users WHERE email = 'system@eval-lab.test'");
+const evalOrg = await one<{ id: string }>("SELECT id FROM orgs WHERE slug = 'eval-lab'");
+const evalUser = await one<{ id: string }>("SELECT id FROM users WHERE email = 'system@eval-lab.test'");
 if (!evalOrg || !evalUser) throw new Error("Evaluation org/user missing; run npm run seed");
 
 const cases = filter ? (await import("../src/lib/benchmark/cases")).CASES.filter((c) => c.key === filter) : undefined;
@@ -46,5 +46,5 @@ if (outcome.failures.length) {
 log.info("eval.completed", { evalRunId: outcome.evalRunId, cases: outcome.metrics.cases });
 await terminateOcrWorker();
 await new Promise((resolve) => setTimeout(resolve, 300));
-db.close();
+await closeDb();
 process.exit(0);

@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
+import { upload } from "@vercel/blob/client";
+import { OVERRIDE_CATEGORIES } from "@/lib/documents/categories";
 
 type IngestResult = {
   fileName: string;
@@ -14,12 +16,13 @@ type IngestResult = {
   status?: string;
 };
 
-export function UploadForm({ documents }: { documents: { id: string; title: string; version: number }[] }) {
+export function UploadForm({ orgId, documents }: { orgId: string; documents: { id: string; title: string; version: number }[] }) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [note, setNote] = useState("");
   const [newVersionOf, setNewVersionOf] = useState("");
+  const [category, setCategory] = useState("");
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<IngestResult[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -38,22 +41,65 @@ export function UploadForm({ documents }: { documents: { id: string; title: stri
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!files.length) {
-      setError("Select at least one PDF, PNG or JPEG file");
+      setError("Select at least one supported file (PDF, PNG, JPEG, DOCX, XLSX, CSV, TSV, TXT, MD, JSON)");
       return;
     }
     setBusy(true);
     setError(null);
     setResults(null);
     try {
-      const form = new FormData();
-      for (const file of files) form.append("files", file);
-      if (note.trim()) form.append("note", note.trim());
-      if (newVersionOf) form.append("newVersionOf", newVersionOf);
-      const res = await fetch("/api/documents", { method: "POST", body: form });
-      const data = (await res.json()) as { results?: IngestResult[]; error?: { message?: string } };
+      const DIRECT_THRESHOLD = 3.5 * 1024 * 1024;
+      const useDirectUpload = files.some((file) => file.size > DIRECT_THRESHOLD);
+      let data: { results?: IngestResult[]; error?: { message?: string } };
+      let res: Response;
+      if (useDirectUpload) {
+        const uploads: { pathname: string; fileName: string; mime: string }[] = [];
+        const rejected: IngestResult[] = [];
+        for (const file of files) {
+          if (file.size > 25 * 1024 * 1024) {
+            rejected.push({ fileName: file.name, ok: false, error: "File exceeds 25 MB limit" });
+            continue;
+          }
+          const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80) || "upload";
+          const unique = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+          const contentType = file.type || "application/octet-stream";
+          try {
+            const blob = await upload(`uploads/${orgId}/${unique}-${safe}`, file, {
+              access: "private",
+              handleUploadUrl: "/api/blob/upload",
+              contentType,
+              multipart: true,
+            });
+            uploads.push({ pathname: blob.pathname, fileName: file.name, mime: contentType });
+          } catch (err) {
+            rejected.push({ fileName: file.name, ok: false, error: err instanceof Error ? err.message : "Direct upload failed" });
+          }
+        }
+        res = await fetch("/api/documents", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            uploads,
+            ...(note.trim() ? { note: note.trim() } : {}),
+            ...(newVersionOf ? { newVersionOf } : {}),
+            ...(category ? { category } : {}),
+          }),
+        });
+        data = (await res.json()) as { results?: IngestResult[]; error?: { message?: string } };
+        if (rejected.length) data.results = [...(data.results ?? []), ...rejected];
+      } else {
+        const form = new FormData();
+        for (const file of files) form.append("files", file);
+        if (note.trim()) form.append("note", note.trim());
+        if (newVersionOf) form.append("newVersionOf", newVersionOf);
+        if (category) form.append("category", category);
+        res = await fetch("/api/documents", { method: "POST", body: form });
+        data = (await res.json()) as { results?: IngestResult[]; error?: { message?: string } };
+      }
       if (data.results?.length) {
         setResults(data.results);
         setFiles([]);
+        setCategory("");
         if (inputRef.current) inputRef.current.value = "";
         if (!data.results.some((r) => r.ok)) setError("All files were rejected. See the per-file reason below.");
         router.refresh();
@@ -80,7 +126,7 @@ export function UploadForm({ documents }: { documents: { id: string; title: stri
         className={`rounded-lg border-2 border-dashed p-6 text-center transition ${dragging ? "border-accent bg-accent-soft/40" : "border-ink-200 bg-ink-50/50"}`}
       >
         <p className="text-[0.9rem] font-semibold">Drop documents here</p>
-        <p className="mt-1 text-[0.78rem] text-ink-500">PDF, PNG or JPEG · up to 25 MB each · maximum 10 files per batch</p>
+        <p className="mt-1 text-[0.78rem] text-ink-500">PDF, PNG, JPEG, DOCX, XLSX, CSV, TSV, TXT, MD, JSON · up to 25 MB each · maximum 10 files per batch</p>
         <label className="btn mt-3 cursor-pointer">
           Choose files
           <input
@@ -88,7 +134,7 @@ export function UploadForm({ documents }: { documents: { id: string; title: stri
             type="file"
             className="sr-only"
             multiple
-            accept="application/pdf,image/png,image/jpeg"
+            accept="application/pdf,image/png,image/jpeg,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.docx,.xlsx,.csv,.tsv,.txt,.md,.json,text/csv,text/tab-separated-values,text/plain,text/markdown,application/json"
             onChange={(e) => pick(e.target.files)}
           />
         </label>
@@ -105,7 +151,7 @@ export function UploadForm({ documents }: { documents: { id: string; title: stri
         ) : null}
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid gap-4 md:grid-cols-3">
         <label className="block">
           <span className="label">Upload note (optional)</span>
           <input className="input" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="e.g. March supplier invoices" />
@@ -117,6 +163,14 @@ export function UploadForm({ documents }: { documents: { id: string; title: stri
             {documents.map((d) => <option key={d.id} value={d.id}>{d.title} (v{d.version})</option>)}
           </select>
           <span className="mt-1 block text-[0.7rem] text-ink-500">A new version requires fresh processing and review. Identical content is refused.</span>
+        </label>
+        <label className="block">
+          <span className="label">Category override (optional)</span>
+          <select className="select" value={category} onChange={(e) => setCategory(e.target.value)}>
+            <option value="">Auto-detect category</option>
+            {OVERRIDE_CATEGORIES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+          <span className="mt-1 block text-[0.7rem] text-ink-500">Applied on the first run instead of the automatic classifier.</span>
         </label>
       </div>
 

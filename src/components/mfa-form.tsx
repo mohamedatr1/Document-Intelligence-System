@@ -3,12 +3,13 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-export function MfaForm({ mode }: { mode: "verify" | "setup" }) {
+export function MfaForm({ mode, allowSkip = false }: { mode: "verify" | "setup"; allowSkip?: boolean }) {
   const router = useRouter();
   const [code, setCode] = useState("");
   const [secret, setSecret] = useState<string | null>(null);
   const [otpauthUrl, setOtpauthUrl] = useState<string | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -46,12 +47,41 @@ export function MfaForm({ mode }: { mode: "verify" | "setup" }) {
     setRecoveryCodes(data.recoveryCodes ?? []);
   }
 
+  async function skip() {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/auth/mfa/skip", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+        setError(data?.error?.message ?? "Could not skip two-step verification");
+        return;
+      }
+      router.push("/");
+      router.refresh();
+    } catch {
+      setError("Network error while skipping MFA setup. Please retry.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     const action = secret ? "confirm" : "verify";
     const data = await act(action, { code });
     if (!data) return;
-    if (data.recoveryCodes?.length) setRecoveryCodes(data.recoveryCodes);
+    if (action === "confirm") {
+      if (data.recoveryCodes?.length) setRecoveryCodes(data.recoveryCodes);
+      setSecret(null);
+      setOtpauthUrl(null);
+      setConfirmed(true);
+      return;
+    }
     if (action === "verify") {
       router.push("/");
       router.refresh();
@@ -60,7 +90,7 @@ export function MfaForm({ mode }: { mode: "verify" | "setup" }) {
 
   return (
     <form onSubmit={submit} className="space-y-4">
-      {mode === "setup" || secret ? (
+      {!confirmed && (mode === "setup" || secret) ? (
         <div className="space-y-2">
           {otpauthUrl ? <p className="text-[0.8rem] text-ink-600">Add this secret to your authenticator app, or open it with a compatible app:</p> : null}
           {secret ? <code className="mono block break-all rounded bg-ink-50 px-2 py-1 text-[0.75rem]">{secret}</code> : null}
@@ -69,7 +99,7 @@ export function MfaForm({ mode }: { mode: "verify" | "setup" }) {
         </div>
       ) : null}
 
-      {recoveryCodes.length ? (
+      {confirmed && recoveryCodes.length ? (
         <div className="rounded-md border border-[#eed7ac] bg-warn-soft p-3">
           <p className="text-[0.78rem] font-semibold text-warn">Save these recovery codes now. Each can be used once if you lose your authenticator.</p>
           <ul className="mono mt-1 grid grid-cols-2 gap-1 text-[0.75rem]">
@@ -78,6 +108,13 @@ export function MfaForm({ mode }: { mode: "verify" | "setup" }) {
         </div>
       ) : null}
 
+      {confirmed ? (
+        <div className="space-y-3">
+          <p className="text-[0.8rem] text-ink-600">Authenticator confirmed. Store your recovery codes, then continue.</p>
+          <a className="btn btn-primary w-full" href="/">Continue to workspace</a>
+        </div>
+      ) : (
+        <>
       <div>
         <label className="label" htmlFor="mfa-code">Authenticator or recovery code</label>
         <input
@@ -89,13 +126,25 @@ export function MfaForm({ mode }: { mode: "verify" | "setup" }) {
           onChange={(e) => setCode(e.target.value)}
           required
           disabled={mode === "setup" && !secret}
-          placeholder="123456 or XXXX-XXXXXX"
+          placeholder="123456 or XXXX-XXXXXXXX"
         />
       </div>
       {error ? <p role="alert" className="rounded-md border border-[#efc6c1] bg-danger-soft px-3 py-2 text-[0.8rem] text-danger">{error}</p> : null}
       <button className="btn btn-primary w-full" type="submit" disabled={busy || (mode === "setup" && !secret)}>
         {busy ? "Verifying…" : secret ? "Confirm authenticator" : "Verify and continue"}
       </button>
+      {mode === "setup" && allowSkip ? (
+        <div className="space-y-2 border-t border-ink-200 pt-4">
+          <button className="btn w-full" type="button" onClick={skip} disabled={busy}>
+            Skip for now
+          </button>
+          <p className="text-center text-[0.72rem] text-ink-400">
+            Skip is limited to this onboarding window and you will be prompted again when it expires. Enable two-step verification anytime in Settings.
+          </p>
+        </div>
+      ) : null}
+        </>
+      )}
     </form>
   );
 }

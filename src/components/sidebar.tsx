@@ -82,6 +82,12 @@ export function Sidebar({ orgName, userName, role }: { orgName: string; userName
         <p className="text-[0.62rem] leading-relaxed text-ink-400">
           Extracted values require evidence and human approval before downstream use.
         </p>
+        <nav aria-label="Legal" className="flex flex-wrap gap-x-2 gap-y-1 text-[0.62rem] text-ink-400">
+          <Link className="hover:text-accent hover:underline" href="/privacy">Privacy</Link>
+          <Link className="hover:text-accent hover:underline" href="/terms">Terms</Link>
+          <Link className="hover:text-accent hover:underline" href="/data-retention">Retention</Link>
+          <Link className="hover:text-accent hover:underline" href="/dpa">DPA</Link>
+        </nav>
       </div>
     </aside>
   );

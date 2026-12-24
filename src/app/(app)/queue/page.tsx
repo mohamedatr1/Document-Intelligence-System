@@ -16,9 +16,9 @@ export default async function QueuePage(props: { searchParams: Promise<Record<st
   const user = await requirePageUser();
   const sp = await props.searchParams;
   const status = typeof sp.status === "string" && STATUS_FILTERS.includes(sp.status) ? sp.status : "all";
-  const stats = queueStats(user.orgId);
-  const jobs = listQueue(user.orgId, status);
-  const workers = listWorkers();
+  const stats = await queueStats(user.orgId);
+  const jobs = await listQueue(user.orgId, status);
+  const workers = await listWorkers();
 
   return (
     <>

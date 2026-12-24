@@ -2,10 +2,13 @@ import { config } from "../config";
 import { extractPdfText, PdfEncryptedError } from "./pdf-text";
 import { renderPdf, type RenderedPage } from "./render";
 import { ocrImage } from "./ocr";
+import { inspectStructuredDocument } from "./structured";
+import { DOCX_MIME, XLSX_MIME } from "./office";
 import type { DocText, PageText } from "./layout";
 import { collapseWhitespace } from "./layout";
 
-export class DocumentInspectionError extends Error {}
+import { DocumentInspectionError } from "./inspection-error";
+export { DocumentInspectionError };
 
 export type InspectedDocument = {
   pages: PageText[];
@@ -15,16 +18,45 @@ export type InspectedDocument = {
   numPages: number;
   ocrPages: number;
   renderScale: number;
+  warnings?: string[];
+  securityFlags?: string[];
 };
 
-const MIN_TEXT_CHARS = 24;
+const MIN_TEXT_CHARS = 100;
+
+/**
+ * A text layer that is mostly replacement/private-use symbols or unreadable glyph garbage
+ * cannot be trusted just because it is long (common with broken embedded Arabic fonts).
+ */
+function pageTextNeedsOcr(text: string): boolean {
+  const compact = collapseWhitespace(text);
+  if (compact.length < MIN_TEXT_CHARS) return true;
+  if (/[\uFFFD\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(compact)) return true;
+  const dense = compact.replace(/\s+/g, "");
+  if (dense.length < 200) return false;
+  const letters = (dense.match(/\p{L}/gu) ?? []).length;
+  const digits = (dense.match(/\p{N}/gu) ?? []).length;
+  if ((letters + digits) / dense.length < 0.35) return true;
+  const readable = (dense.match(/[\p{L}\p{N}.,;:!?()\-/%+&@#_'"[\]{}«»–—…]/gu) ?? []).length;
+  return readable / dense.length < 0.7;
+}
+
+const STRUCTURED_MIMES = new Set([
+  DOCX_MIME,
+  XLSX_MIME,
+  "text/csv",
+  "text/tab-separated-values",
+  "text/plain",
+  "text/markdown",
+  "application/json",
+]);
 
 function chooseTextSource(pages: PageText[]): DocText["textSource"] {
   const kinds = new Set(pages.map((p) => p.source));
   if (kinds.size === 0) return "empty";
   if (kinds.size === 1) {
     const only = pages[0]?.source;
-    return only === "pdf_text" ? "pdf_text" : only === "ocr" ? "ocr" : "empty";
+    return only === "pdf_text" ? "pdf_text" : only === "ocr" ? "ocr" : only === "tabular" ? "tabular" : "empty";
   }
   return "mixed";
 }
@@ -35,6 +67,7 @@ function chooseTextSource(pages: PageText[]): DocText["textSource"] {
  * machine-readable text layer, and PDF text extraction is never presented as OCR.
  */
 export async function inspectDocument(bytes: Buffer, mime: string): Promise<InspectedDocument> {
+  if (STRUCTURED_MIMES.has(mime)) return inspectStructuredDocument(bytes, mime);
   const images: InspectedDocument["images"] = [];
 
   if (mime === "image/png" || mime === "image/jpeg") {
@@ -81,6 +114,10 @@ export async function inspectDocument(bytes: Buffer, mime: string): Promise<Insp
   if (textResult.numPages > config.maxPdfPages) {
     throw new DocumentInspectionError(`PDF has ${textResult.numPages} pages; the limit is ${config.maxPdfPages}`);
   }
+  const ocrCandidatePages = textResult.pages.filter((page) => pageTextNeedsOcr(page.text)).length;
+  if (ocrCandidatePages > config.maxOcrPages) {
+    throw new DocumentInspectionError(`PDF has ${ocrCandidatePages} image-only pages requiring OCR; this deployment supports up to ${config.maxOcrPages} OCR pages per document. Split the file or raise DOC_INTEL_MAX_OCR_PAGES.`);
+  }
   for (const page of textResult.pages) {
     const estimatedPixels = Math.ceil(page.width * 2.4) * Math.ceil(page.height * 2.4);
     if (estimatedPixels > config.ocrMaxPixels) {
@@ -106,7 +143,7 @@ export async function inspectDocument(bytes: Buffer, mime: string): Promise<Insp
     });
 
     const pdfText = p.text;
-    const usablePdfText = collapseWhitespace(pdfText).length >= MIN_TEXT_CHARS;
+    const usablePdfText = !pageTextNeedsOcr(pdfText);
     let page: PageText;
     if (usablePdfText) {
       page = { pageNo: p.pageNo, width: p.width, height: p.height, source: "pdf_text", text: pdfText, lines: p.lines };

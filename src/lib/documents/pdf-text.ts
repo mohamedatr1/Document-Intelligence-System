@@ -98,20 +98,34 @@ export async function extractPdfText(bytes: Buffer): Promise<PdfTextResult> {
 
       const flush = () => {
         if (!current || !current.items.length) return;
-        const sorted = [...current.items].sort((a, b) => a.x - b.x);
+        const allItems = current.items;
+        const presentationHits = allItems.filter((it) => /[\uFB50-\uFDFF\uFE70-\uFEFF]/.test(it.text)).length;
+        const rtlVisual = presentationHits >= 2;
+        const sorted = [...allItems].sort((a, b) => (rtlVisual ? b.x - a.x : a.x - b.x));
         let lineText = "";
         const spans: PdfTextResult["pages"][number]["lines"][number]["spans"] = [];
+        let prevLeft = -1;
         let prevRight = -1;
         let prevFont = 10;
         for (const it of sorted) {
-          const gap = prevRight < 0 ? 0 : it.x - prevRight;
-          if (prevRight >= 0 && gap > Math.max(1.5, prevFont * 0.28) && !/\s$/.test(lineText)) {
-            lineText += " ";
+          let itemText = it.text;
+          if (rtlVisual) {
+            itemText = itemText.normalize("NFKC");
+            if (/[\u0600-\u06FF]/.test(itemText) && !/[0-9A-Za-z]/.test(itemText)) {
+              itemText = Array.from(itemText).reverse().join("");
+            }
+          }
+          const gap = rtlVisual
+            ? (prevLeft >= 0 ? prevLeft - (it.x + it.w) : 0)
+            : (prevRight >= 0 ? it.x - prevRight : 0);
+          if (prevLeft >= 0 || prevRight >= 0) {
+            const threshold = rtlVisual ? Math.max(0.8, prevFont * 0.1) : Math.max(1.5, prevFont * 0.28);
+            if (gap > threshold && !/\s$/.test(lineText)) lineText += " ";
           }
           const start = lineText.length;
-          lineText += it.text;
+          lineText += itemText;
           spans.push({
-            text: it.text,
+            text: itemText,
             start,
             end: lineText.length,
             bbox: {
@@ -122,6 +136,7 @@ export async function extractPdfText(bytes: Buffer): Promise<PdfTextResult> {
             },
           });
           prevRight = it.x + it.w;
+          prevLeft = it.x;
           prevFont = it.fontSize;
         }
         const x0 = Math.min(...sorted.map((s) => s.x));

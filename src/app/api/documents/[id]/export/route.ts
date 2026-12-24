@@ -17,9 +17,9 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
     const url = new URL(request.url);
     const format = url.searchParams.get("format") === "csv" ? "csv" : "json";
 
-    const detail = getDocumentDetail(user.orgId, id);
+    const detail = await getDocumentDetail(user.orgId, id);
     if (!detail || !detail.run) throw errors.notFound("Document not found");
-    const approval = one<{ id: string; approved_at: string; snapshot_hash: string; snapshot_json: string; approved_by: string }>(
+    const approval = await one<{ id: string; approved_at: string; snapshot_hash: string; snapshot_json: string; approved_by: string }>(
       "SELECT id, approved_at, snapshot_hash, snapshot_json, approved_by FROM approvals WHERE document_version_id = ? AND revoked_at IS NULL ORDER BY approved_at DESC LIMIT 1",
       detail.currentVersion?.id ?? "",
     );

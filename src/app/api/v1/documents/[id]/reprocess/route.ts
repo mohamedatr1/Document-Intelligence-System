@@ -12,7 +12,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
     requireApiScope(principal, "review");
     const { id } = await ctx.params;
     const body = (await readJson<{ provider?: string; category?: string }>(request).catch(() => ({}))) as { provider?: string; category?: string };
-    const result = reprocessDocument({
+    const result = await reprocessDocument({
       orgId: principal.orgId,
       actor: { id: principal.keyId, type: "api_key" },
       docId: id,

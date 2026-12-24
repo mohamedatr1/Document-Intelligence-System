@@ -127,12 +127,12 @@ Provider output is never trusted as a value:
 
 ## 7. Evidence and review
 
-For each field the system stores page, snippet, bbox, source kind (`pdf_text`/`ocr`/`model_quote`), verification flag and method. The reviewer sees the page, the highlighted box and the quote.
+For each field the system stores page, snippet, bbox, source kind (`pdf_text`/`ocr`/`model_quote`), verification flag and method. The reviewer sees the page, the highlighted box and the quote. Verification is locale-aware and token-aware: numbers must match as a complete token with the same sign, decimal scale and grouping, so a prefix or suffix such as `100` inside `100.50`, `-100.00`, `1,100` or `1 100` is not accepted as support.
 
 - Original extraction values are immutable. Corrections are separate `review_decisions` rows (`old_value` → `new_value` + reason). The UI shows both.
 - Approving a field requires a value, no structural invalidity, and supported evidence (or a human correction). Weak evidence requires an acknowledgement note.
 - Document approval requires every required field approved, no rejected required field, no unsupported evidence, and zero open error rules. A snapshot (fields, evidence references, validation summary, reviewer, run, version) is hashed and stored.
-- Reopening revokes the approval and returns the document to review.
+- Reopening revokes the approval and returns the document to review. Approved documents reject field decisions and `request_changes`/`reject` actions until explicitly reopened; soft-deleted documents reject review and reprocess mutations.
 
 ## 8. API surface
 

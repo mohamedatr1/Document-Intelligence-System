@@ -1,19 +1,20 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { login, requireApiScope, beginTotpEnrollment, confirmTotpEnrollment, verifyMfaForSession } from "@/lib/auth/session";
-import { totpCode } from "@/lib/auth/totp";
+import { login, requireApiScope, beginTotpEnrollment, confirmTotpEnrollment, verifyMfaForSession, assertMfaSatisfied, adminMfaEnforced, requiresMfaEnrollment } from "@/lib/auth/session";
+import { consumeRecoveryCode, generateRecoveryCodes, hashRecoveryCodes, totpCode } from "@/lib/auth/totp";
 import { changeOwnPassword, createUser, resetUserPassword, setUserActive } from "@/lib/auth/user-admin";
 import { one } from "@/lib/db/client";
 import { assertSeedModeAllowed } from "@/lib/db/seed";
+import { config } from "@/lib/config";
 import { buildApprovedFieldsCsv, csvEscape } from "@/lib/export/csv";
 import { setup, userFor, type TestOrg } from "./helpers";
 
 let org: TestOrg;
-let admin: ReturnType<typeof userFor>;
+let admin: Awaited<ReturnType<typeof userFor>>;
 
 beforeAll(async () => {
   const seeded = await setup();
   org = seeded.northwind;
-  admin = userFor("admin@northwind.test");
+  admin = await userFor("admin@northwind.test");
 });
 
 describe("identity lifecycle and scoped access", () => {
@@ -22,19 +23,19 @@ describe("identity lifecycle and scoped access", () => {
     const created = await createUser(admin, { email, name: "Lifecycle Tester", role: "reviewer" });
     expect(created.temporaryPassword).toBeTruthy();
     expect(created.temporaryPassword!.length).toBeGreaterThanOrEqual(12);
-    const row = one<{ must_change_password: number; is_active: number }>("SELECT must_change_password, is_active FROM users WHERE id=?", created.id)!;
+    const row = (await one<{ must_change_password: number; is_active: number }>("SELECT must_change_password, is_active FROM users WHERE id=?", created.id))!;
     expect(row.must_change_password).toBe(1);
     expect(row.is_active).toBe(1);
 
     const session = await login(email, created.temporaryPassword!, "127.0.0.1", "test");
     expect(session.token).toBeTruthy();
 
-    const actor = { ...userFor(email), sessionId: "rotation-session" };
+    const actor = { ...(await userFor(email)), sessionId: "rotation-session" };
     await login(email, created.temporaryPassword!, "127.0.0.1", "test");
-    const refreshed = userFor(email);
+    const refreshed = await userFor(email);
     refreshed.sessionId = "rotation-session";
     await changeOwnPassword(refreshed, created.temporaryPassword!, "Rotated-Password-2026!");
-    const after = one<{ must_change_password: number }>("SELECT must_change_password FROM users WHERE id=?", created.id)!;
+    const after = (await one<{ must_change_password: number }>("SELECT must_change_password FROM users WHERE id=?", created.id))!;
     expect(after.must_change_password).toBe(0);
     await expect(login(email, created.temporaryPassword!, "127.0.0.1", "test")).rejects.toThrow(/Invalid email or password/);
     void actor;
@@ -44,12 +45,12 @@ describe("identity lifecycle and scoped access", () => {
     const email = `disable-${Date.now()}@northwind.test`;
     const created = await createUser(admin, { email, name: "Disable Tester", role: "viewer", password: "Disable-Test-2026!" });
     const sessionBefore = await login(email, "Disable-Test-2026!", "127.0.0.1", "test");
-    const sessionsBefore = one<{ c: number }>("SELECT COUNT(*) c FROM sessions WHERE user_id=?", created.id)!;
+    const sessionsBefore = (await one<{ c: number }>("SELECT COUNT(*) c FROM sessions WHERE user_id=?", created.id))!;
     expect(sessionsBefore.c).toBeGreaterThan(0);
     expect(sessionBefore.token).toBeTruthy();
 
-    setUserActive(admin, created.id, false);
-    const sessionsAfter = one<{ c: number }>("SELECT COUNT(*) c FROM sessions WHERE user_id=?", created.id)!;
+    await setUserActive(admin, created.id, false);
+    const sessionsAfter = (await one<{ c: number }>("SELECT COUNT(*) c FROM sessions WHERE user_id=?", created.id))!;
     expect(sessionsAfter.c).toBe(0);
     await expect(login(email, "Disable-Test-2026!", "127.0.0.1", "test")).rejects.toThrow(/Invalid email or password/);
   }, 120_000);
@@ -60,9 +61,9 @@ describe("identity lifecycle and scoped access", () => {
     await login(email, "Reset-Start-2026!", "127.0.0.1", "test");
     const reset = await resetUserPassword(admin, created.id);
     expect(reset.temporaryPassword).toBeTruthy();
-    const sessions = one<{ c: number }>("SELECT COUNT(*) c FROM sessions WHERE user_id=?", created.id)!;
+    const sessions = (await one<{ c: number }>("SELECT COUNT(*) c FROM sessions WHERE user_id=?", created.id))!;
     expect(sessions.c).toBe(0);
-    const row = one<{ must_change_password: number }>("SELECT must_change_password FROM users WHERE id=?", created.id)!;
+    const row = (await one<{ must_change_password: number }>("SELECT must_change_password FROM users WHERE id=?", created.id))!;
     expect(row.must_change_password).toBe(1);
   }, 120_000);
 
@@ -99,7 +100,7 @@ describe("identity lifecycle and scoped access", () => {
   });
 
   it("creates users only for admins", async () => {
-    const viewer = userFor("viewer@northwind.test");
+    const viewer = await userFor("viewer@northwind.test");
     await expect(createUser(viewer, { email: `nope-${Date.now()}@northwind.test`, name: "Nope", role: "viewer" }))
       .rejects.toThrow(/Admin role required/);
   });
@@ -107,17 +108,57 @@ describe("identity lifecycle and scoped access", () => {
   it("enrolls TOTP MFA and gates the session until verified", async () => {
     const email = `mfa-${Date.now()}@northwind.test`;
     const created = await createUser(admin, { email, name: "MFA Tester", role: "reviewer", password: "Mfa-Start-2026!" });
-    const enrollmentUser = userFor(email);
-    const enrollment = beginTotpEnrollment(enrollmentUser);
-    expect(enrollment.secret).toMatch(/^[a-f0-9]{40}$/);
+    const enrollmentUser = await userFor(email);
+    const enrollment = await beginTotpEnrollment(enrollmentUser);
+    expect(enrollment.secret).toMatch(/^[A-Z2-7]{32}$/);
     expect(enrollment.recoveryCodes).toHaveLength(8);
-    const confirmed = confirmTotpEnrollment(enrollmentUser, totpCode(enrollment.secret));
+    const confirmed = await confirmTotpEnrollment(enrollmentUser, totpCode(enrollment.secret));
     expect(confirmed.ok).toBe(true);
-    const row = one<{ totp_confirmed_at: string | null }>("SELECT totp_confirmed_at FROM users WHERE id=?", created.id)!;
+    expect(confirmed.recoveryCodes).toHaveLength(8);
+    const row = (await one<{ totp_confirmed_at: string | null }>("SELECT totp_confirmed_at FROM users WHERE id=?", created.id))!;
     expect(row.totp_confirmed_at).toBeTruthy();
     const loginResult = await login(email, "Mfa-Start-2026!", "127.0.0.1", "test");
     expect(loginResult.mfaRequired).toBe(true);
-    const verified = verifyMfaForSession("mfa-test-session", created.id, org.orgId, totpCode(enrollment.secret));
+    const verified = await verifyMfaForSession("mfa-test-session", created.id, org.orgId, totpCode(enrollment.secret));
     expect(verified.ok).toBe(true);
+
+    // Recovery codes are single-use and accepted after hyphen/whitespace normalization.
+    const recoveryCode = confirmed.recoveryCodes[0];
+    expect((await verifyMfaForSession("mfa-recovery-session-1", created.id, org.orgId, recoveryCode.toLowerCase())).ok).toBe(true);
+    await expect(verifyMfaForSession("mfa-recovery-session-2", created.id, org.orgId, recoveryCode)).rejects.toThrow(/Invalid authenticator or recovery code/i);
+    expect((await verifyMfaForSession("mfa-recovery-session-3", created.id, org.orgId, confirmed.recoveryCodes[1])).ok).toBe(true);
   }, 120_000);
+
+  it("hashes and consumes recovery codes individually", () => {
+    const codes = generateRecoveryCodes(3);
+    const stored = hashRecoveryCodes(codes);
+    expect(stored).toContain('"version":2');
+    const first = consumeRecoveryCode(codes[1], stored);
+    expect(first.matched).toBe(true);
+    expect(consumeRecoveryCode(codes[1], first.remaining).matched).toBe(false);
+    const second = consumeRecoveryCode(codes[0], first.remaining);
+    expect(second.matched).toBe(true);
+    expect(consumeRecoveryCode("0000-00000000", stored).matched).toBe(false);
+    // Legacy full-set hashes fail closed instead of matching an arbitrary single code.
+    expect(consumeRecoveryCode(codes[0], "legacy-hash").matched).toBe(false);
+  });
+
+  it("computes admin MFA enforcement and blocks unsatisfied admin sessions", async () => {
+    expect(adminMfaEnforced("owner", true)).toBe(true);
+    expect(adminMfaEnforced("admin", true)).toBe(true);
+    expect(adminMfaEnforced("reviewer", true)).toBe(false);
+    expect(adminMfaEnforced("owner", false)).toBe(false);
+    expect(requiresMfaEnrollment({ role: "owner", mfaEnabled: false }, true)).toBe(true);
+    expect(requiresMfaEnrollment({ role: "owner", mfaEnabled: true }, true)).toBe(false);
+    expect(requiresMfaEnrollment({ role: "reviewer", mfaEnabled: false }, true)).toBe(false);
+    const owner = { ...(await userFor("admin@northwind.test")), mfaEnabled: false, mfaVerified: false };
+    const security = config.security as { mfaRequiredForAdmins: boolean };
+    const original = security.mfaRequiredForAdmins;
+    try {
+      security.mfaRequiredForAdmins = true;
+      expect(() => assertMfaSatisfied(owner)).toThrow(/MFA enrollment required/i);
+    } finally {
+      security.mfaRequiredForAdmins = original;
+    }
+  });
 });

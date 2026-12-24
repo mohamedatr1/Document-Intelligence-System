@@ -33,16 +33,16 @@ Boundaries: browser ↔ Next.js; Next.js ↔ SQLite/filesystem; worker ↔ provi
 | 4 | Cross-tenant access | Guessing IDs/URLs, API calls | Every query includes `org_id`; file and page routes re-resolve document → version → blob with the session org; API keys are bound to one org; role checks on mutations | Integration test "tenant isolation"; E2E logs in as Contoso and receives 404 for a Northwind document |
 | 5 | Unauthorised download | Direct storage URL | Blobs are not served statically; no public URLs; content is read only through `/api/documents/:id/file` and page routes after auth; `Cache-Control: private, no-store` | Route implementations |
 | 6 | Prompt injection in documents | Instructions targeting the extractor | Document text delimited as untrusted; system prompt forbids following content instructions; model has no tools; strict JSON schema; unknown paths dropped; every quote verified against our text layer; injection indicators raise warnings/audit; human approval remains mandatory | `tests/validation.test.ts`, `tests/pipeline.integration.test.ts` (injected total remains 1785, not 1.00), benchmark case `inv_prompt_injection` |
-| 7 | Fabricated evidence | Model invents pages/quotes | Page numbers are derived from our text layer, never accepted from the provider; quotes not found are `unsupported`, with no bbox and a blocking validation error; approval is refused for unsupported evidence | `tests/validation.test.ts` "invented quote", `associateEvidence` |
+| 7 | Fabricated evidence | Model invents pages/quotes | Page numbers are derived from our text layer, never accepted from the provider; quotes not found are `unsupported`, with no bbox and a blocking validation error; numbers must match as a complete token (sign, decimal scale and grouping), so prefixes or sign flips are `weak`, not `supported`; approval is refused for unsupported evidence | `tests/validation.test.ts` "invented quote", "numeric token", "sign-flipped", `associateEvidence` |
 | 8 | Unsafe output interpretation | Treating JSON as trusted | Zod strict validation; raw vs normalised values separated; no silent coercion; schema failures recorded; no arbitrary actions from output | `tests/schemas.test.ts` |
-| 9 | Credential attacks | Password brute force, session theft | scrypt with per-user salts; generic login error; rate limiting; opaque 32-byte session tokens stored as SHA-256; HttpOnly, SameSite=Lax cookies; server-side expiry; cookie `Secure` when configured | `src/lib/auth/*` |
+| 9 | Credential attacks | Password brute force, session theft, MFA bypass/replay | scrypt with per-user salts; generic login error; rate limiting; opaque 32-byte session tokens stored as SHA-256; HttpOnly, SameSite=Lax cookies; server-side expiry; cookie `Secure` when configured; TOTP MFA with individually salted, single-use recovery codes; admin/owner MFA enrollment can be enforced | `src/lib/auth/*`, `tests/identity.test.ts` |
 | 10 | API key leakage/abuse | Stolen bearer token | Keys shown once, stored as SHA-256, prefixed for identification, revocable, last-used timestamp; per-key rate limit; org-scoped | Settings UI, `api_keys` table |
 | 11 | Authorization bypass through UI | Hidden buttons | Every mutation re-checks role server-side (`requireReviewer`/admin), including bulk actions, approval, reprocess, delete and API keys | `review-service.ts`, route handlers |
 | 12 | Sensitive data in logs | Debugging/log aggregation | Structured logs redact keys matching password/token/secret/cookie/snippet/content/text/prompt; document text is never logged; audit metadata excludes content | `src/lib/observability/logging.ts` |
 | 13 | Temporary file leakage | Extraction temp dirs | No extraction temp files; blobs written with `wx` to a unique temp name then renamed; quarantine directory for rejected bytes (policy-controlled) | `blob-store.ts` |
 | 14 | Retention / deletion failures | Data kept forever | Soft delete stops processing; purge job removes soft-deleted documents past policy, releases blobs, expires sessions/keys/metrics; every purge audited | `src/lib/maintenance/retention.ts`, `npm run retention` |
 | 15 | Data leakage to a model provider | Sending documents externally | Default provider is fully offline; live provider requires explicit env + key; only extracted text is sent (not files); provider status is displayed to users; decision documented | `README.md`, `docs/EVALUATION.md` |
-| 16 | Approval of unverified data | Workflow shortcuts | Server-enforced gate: required approvals, evidence, zero error rules; snapshot hash; reopening revokes | Integration tests, `approvalReadiness` |
+| 16 | Approval of unverified data | Workflow shortcuts | Server-enforced gate: required approvals, evidence, zero error rules; snapshot hash; reopening revokes; approved documents reject field and request-changes/reject mutations until reopened; soft-deleted documents reject review and reprocess mutations | Integration tests, `approvalReadiness`, `review.integration.test.ts` reopen/guard tests |
 
 ## 5. Adversarial test coverage
 
@@ -51,12 +51,16 @@ Boundaries: browser ↔ Next.js; Next.js ↔ SQLite/filesystem; worker ↔ provi
 - MIME mismatch: rejected.
 - Oversized and corrupt PDFs: rejected.
 - Invented evidence quote: marked unsupported with no coordinates.
+- Numeric evidence prefix/sign mismatch (for example `100` quoted from `100.50` or `-100.00`): marked weak, not supported.
 - Unsupported-evidence field: approval API refuses.
 - Cross-organisation document access: 404 at page, file and image routes.
 - Worker crash during a stage: lease reclaimed and job retried.
 - Permanent extraction failure: run failed, OCR preserved, error recorded.
 - Duplicate invoice: business rule blocks approval.
 - Ambiguous date: no guessed value; structural error raised.
+- Approved-document mutation without reopen: rejected; reopen revokes the snapshot, permits edits and a new approval snapshot.
+- Review or reprocess mutation on a soft-deleted document: rejected.
+- MFA recovery code verified once and consumed; legacy full-set hashes fail closed; admin MFA enforcement blocks unenrolled owner/admin sessions.
 
 ## 6. Data handling and provider limitations
 

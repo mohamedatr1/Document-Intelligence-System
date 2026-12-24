@@ -14,7 +14,7 @@ export default function proxy(request: NextRequest) {
     "img-src 'self' data: blob:",
     "style-src 'self' 'unsafe-inline'",
     scriptSrc,
-    "connect-src 'self'",
+    "connect-src 'self' https://vercel.com https://*.blob.vercel-storage.com",
     "object-src 'none'",
     "frame-src 'none'",
     "frame-ancestors 'none'",

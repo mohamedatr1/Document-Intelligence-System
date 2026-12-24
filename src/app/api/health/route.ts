@@ -15,10 +15,10 @@ export async function GET() {
     if (!user) throw errors.unauthorized();
     return json({
       ok: true,
-      queue: queueStats(user.orgId),
-      workers: roleAtLeast(user.role, "admin") ? listWorkers() : [],
+      queue: await queueStats(user.orgId),
+      workers: roleAtLeast(user.role, "admin") ? await listWorkers() : [],
       provider: providerStatus(),
-      providerFailures24h: providerFailureCount(user.orgId),
+      providerFailures24h: await providerFailureCount(user.orgId),
       uptimeSeconds: Math.round(process.uptime()),
       timestamp: new Date().toISOString(),
     }, 200, { "cache-control": "no-store" });
