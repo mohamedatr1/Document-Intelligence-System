@@ -25,6 +25,10 @@ export default function proxy(request: NextRequest) {
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set(NONCE_HEADER, nonce);
   requestHeaders.set("x-csp-nonce", nonce);
+  // Next.js reads the CSP from the request headers, extracts the nonce, and attaches it to
+  // framework/page scripts during rendering. Without this request header the response
+  // policy advertises a nonce that none of Next's inline scripts actually carry.
+  requestHeaders.set("Content-Security-Policy", csp);
 
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("Content-Security-Policy", csp);
