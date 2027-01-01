@@ -26,6 +26,8 @@ export type AuthUser = {
   mfaEnabled: boolean;
   mfaEnrollmentSkipped: boolean;
   mfaSkipActive: boolean;
+  /** True once the one-time setup deferral has been consumed, even after it expires. */
+  mfaSkipUsed?: boolean;
 };
 
 type SessionRow = {
@@ -310,6 +312,7 @@ export async function getSessionUser(): Promise<AuthUser | null> {
     mfaEnabled: Boolean(row.totp_confirmed_at),
     mfaEnrollmentSkipped: row.mfa_enrollment_skipped === 1,
     mfaSkipActive: Boolean(row.mfa_skip_expires_at && new Date(row.mfa_skip_expires_at).getTime() > nowMs),
+    mfaSkipUsed: Boolean(row.mfa_skip_expires_at),
   };
 }
 

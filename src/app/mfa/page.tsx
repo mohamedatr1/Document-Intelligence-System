@@ -27,9 +27,9 @@ export default async function MfaPage() {
             <>
               <h2 className="section-title mb-1">Set up two-step verification</h2>
               <p className="mb-5 text-[0.8rem] text-ink-500">
-                Your role requires multi-factor authentication for {user.email}. Add an authenticator app, confirm a code, and save your recovery codes.
+                Your role requires multi-factor authentication for {user.email}. Click <strong>Start enrollment</strong>, add the displayed secret to your authenticator app, then confirm the 6-digit code and save your recovery codes.
               </p>
-              <MfaForm mode="setup" allowSkip={config.security.allowMfaSkip} />
+              <MfaForm mode="setup" allowSkip={config.security.allowMfaSkip && !user.mfaSkipUsed} />
             </>
           ) : (
             <>
