@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
 
 export function MfaForm({ mode, allowSkip = false }: { mode: "verify" | "setup"; allowSkip?: boolean }) {
   const router = useRouter();
@@ -73,6 +74,11 @@ export function MfaForm({ mode, allowSkip = false }: { mode: "verify" | "setup";
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     const action = secret ? "confirm" : "verify";
+    const trimmed = code.trim();
+    if (/^otpauth:\/\//i.test(trimmed) || trimmed.length > 24) {
+      setError("Enter the 6-digit code from your authenticator app — do not paste the secret or otpauth link here.");
+      return;
+    }
     const data = await act(action, { code });
     if (!data) return;
     if (action === "confirm") {
@@ -92,8 +98,27 @@ export function MfaForm({ mode, allowSkip = false }: { mode: "verify" | "setup";
     <form onSubmit={submit} className="space-y-4">
       {!confirmed && (mode === "setup" || secret) ? (
         <div className="space-y-2">
-          {otpauthUrl ? <p className="text-[0.8rem] text-ink-600">Add this secret to your authenticator app, or open it with a compatible app:</p> : null}
-          {secret ? <code className="mono block break-all rounded bg-ink-50 px-2 py-1 text-[0.75rem]">{secret}</code> : null}
+          {otpauthUrl ? <p className="text-[0.8rem] text-ink-600">Scan this QR code with your authenticator app, or add the secret manually:</p> : null}
+          {otpauthUrl ? (
+            <figure className="mx-auto flex w-fit flex-col items-center gap-2 rounded-md border border-ink-200 bg-white p-3">
+              <QRCodeSVG
+                value={otpauthUrl}
+                size={176}
+                level="M"
+                marginSize={4}
+                title="QR code to add Document Intelligence to your authenticator app"
+              />
+              <figcaption className="max-w-[220px] text-center text-[0.72rem] text-ink-500">
+                Scan with Google Authenticator, Microsoft Authenticator, 1Password, Bitwarden, or any TOTP app.
+              </figcaption>
+            </figure>
+          ) : null}
+          {secret ? (
+            <div>
+              <p className="mb-1 text-[0.75rem] text-ink-600">Manual setup secret:</p>
+              <code className="mono block break-all rounded bg-ink-50 px-2 py-1 text-[0.75rem]">{secret}</code>
+            </div>
+          ) : null}
           {otpauthUrl ? <code className="mono block break-all rounded bg-ink-50 px-2 py-1 text-[0.65rem]">{otpauthUrl}</code> : null}
           <button type="button" className="btn" onClick={enroll} disabled={busy}>{secret ? "Regenerate secret" : "Start enrollment"}</button>
         </div>
@@ -116,7 +141,7 @@ export function MfaForm({ mode, allowSkip = false }: { mode: "verify" | "setup";
       ) : (
         <>
       <div>
-        <label className="label" htmlFor="mfa-code">Authenticator or recovery code</label>
+        <label className="label" htmlFor="mfa-code">6-digit authenticator code or recovery code</label>
         <input
           id="mfa-code"
           className="input"
@@ -128,6 +153,9 @@ export function MfaForm({ mode, allowSkip = false }: { mode: "verify" | "setup";
           disabled={mode === "setup" && !secret}
           placeholder="123456 or XXXX-XXXXXXXX"
         />
+        <p className="mt-1 text-[0.72rem] text-ink-500">
+          Enter only the current 6-digit code from your authenticator app (or a recovery code). Do not paste the secret or <span className="mono">otpauth://</span> link.
+        </p>
       </div>
       {error ? <p role="alert" className="rounded-md border border-[#efc6c1] bg-danger-soft px-3 py-2 text-[0.8rem] text-danger">{error}</p> : null}
       <button className="btn btn-primary w-full" type="submit" disabled={busy || (mode === "setup" && !secret)}>

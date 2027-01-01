@@ -46,6 +46,7 @@
     "nodemailer": "^11.1.0",
     "pdfjs-dist": "4.10.38",
     "pdfkit": "0.21.0",
+    "qrcode.react": "^4.2.0",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "tesseract.js": "7.0.0",
